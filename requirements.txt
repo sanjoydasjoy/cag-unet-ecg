@@ -1,0 +1,11 @@
+# Keep this minimal; add as you implement.
+numpy
+pandas
+PyYAML
+# wfdb is needed to read PTB-XL .hea/.dat signals
+wfdb
+
+# Validation/visualization utilities for the corruption engine
+matplotlib
+graphviz  # Stage 4 architecture diagrams; requires system Graphviz (dot)
+torch

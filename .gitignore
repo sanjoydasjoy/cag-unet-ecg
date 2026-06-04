@@ -1,0 +1,43 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Jupyter / IDE (optional but useful)
+.ipynb_checkpoints/
+.idea/
+.vscode/
+*.swp
+
+# Secrets
+.env
+.env.*
+
+# Large / external data
+data/raw/
+ptb-xl*/
+../ptb-xl*/
+
+# Generated run artifacts
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.zip
+*.tar
+*.tar.gz
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs (if any land outside outputs/)
+*.log
