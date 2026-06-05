@@ -37,8 +37,24 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=None, help="Alias for --base-seed")
     ap.add_argument("--device", type=str, default="auto")
     ap.add_argument("--model-variant", choices=["m0", "m1", "m2"], default=None)
+    ap.add_argument("--ablate-u-zero", action="store_true", help="Eval-only: set Stage-4 uncertainty maps to zero.")
+    ap.add_argument("--ablate-film-off", action="store_true", help="Eval-only: disable FiLM (gamma=1, beta=0).")
+    ap.add_argument(
+        "--ablate-stage6-scaling-off",
+        action="store_true",
+        help="Eval-only: disable Stage-6 corruption-probability scaling.",
+    )
+    ap.add_argument(
+        "--ablate-all",
+        action="store_true",
+        help="Eval-only: disable u, FiLM, and Stage-6 scaling together.",
+    )
     ap.add_argument("--metrics-output", type=str, required=True, help="JSON path for aggregated metrics")
     args = ap.parse_args()
+
+    ablate_u = bool(args.ablate_u_zero or args.ablate_all)
+    ablate_film = bool(args.ablate_film_off or args.ablate_all)
+    ablate_s6 = bool(args.ablate_stage6_scaling_off or args.ablate_all)
 
     base_seed = int(args.base_seed if args.seed is None else args.seed)
     apply_determinism(seed=base_seed, deterministic_algorithms=True)
@@ -73,6 +89,9 @@ def main() -> None:
         device=str(device),
         amp_enabled=False,
         model_variant=model_variant,
+        ablate_uncertainty_maps_zero=ablate_u,
+        ablate_film_identity=ablate_film,
+        ablate_stage6_prob_scaling_off=ablate_s6,
     )
     payload = load_checkpoint(
         path=Path(args.checkpoint),
@@ -127,6 +146,12 @@ def main() -> None:
         "contract_version": payload.get("contract_version"),
         "model_variant": model_variant,
         "encoder_input_channels": int(expected_in_ch),
+        "ablation": {
+            "u_zero": ablate_u,
+            "film_off": ablate_film,
+            "stage6_scaling_off": ablate_s6,
+            "all_off": bool(args.ablate_all),
+        },
         "test_loss_total": float(metrics["loss_total"]),
         "test_rmse": float(metrics["rmse"]),
         "test_mse": float(metrics["mse"]),
