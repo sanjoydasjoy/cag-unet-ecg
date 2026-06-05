@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import sys
+import os
 from pathlib import Path
 
 
@@ -46,32 +47,30 @@ def main() -> None:
         cmd = [
             sys.executable,
             str(eval_script),
-            "--checkpoint",
-            str(ckpt),
-            "--mode",
-            str(args.mode),
-            "--split",
-            str(args.split),
-            "--fs",
-            str(int(args.fs)),
-            "--batch-size",
-            str(int(args.batch_size)),
-            "--eval-steps",
-            str(int(args.eval_steps)),
-            "--seed",
-            str(int(args.seed)),
-            "--device",
-            str(args.device),
-            "--model-variant",
-            "m2",
-            "--metrics-output",
-            str(metrics_path),
+            "--checkpoint", str(ckpt),
+            "--mode", str(args.mode),
+            "--split", str(args.split),
+            "--fs", str(int(args.fs)),
+            "--batch-size", str(int(args.batch_size)),
+            "--eval-steps", str(int(args.eval_steps)),
+            "--seed", str(int(args.seed)),
+            "--device", str(args.device),
+            "--model-variant", "m2",
+            "--metrics-output", str(metrics_path),
             *extra_flags,
         ]
+        
         print(f"\n{'=' * 72}\nABLATION EVAL: {name}\n{'=' * 72}")
         print(" ".join(cmd), flush=True)
-        subprocess.run(cmd, check=True)
 
+        # Environment setup for child process
+        new_env = os.environ.copy()
+        new_env["PYTHONPATH"] = "/kaggle/working/ecg_thesis"
+        
+        # Execute the subprocess
+        subprocess.run(cmd, env=new_env, check=True)
+
+        # Load results
         row = json.loads(metrics_path.read_text(encoding="utf-8"))
         summary_rows.append(
             {
@@ -93,6 +92,7 @@ def main() -> None:
         "seed": int(args.seed),
         "results": summary_rows,
     }
+    
     summary_path = out_dir / "ablation_eval_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 

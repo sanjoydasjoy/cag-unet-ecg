@@ -1,0 +1,29 @@
+{
+  "protocol": "BAFF",
+  "train_arm": "baseline",
+  "eval_arm": "baseline",
+  "domain_shift": "in_domain",
+  "split": "val",
+  "checkpoint": "D:\\VSCode\\THESIS\\Defense-Setup\\ecg_thesis\\checkpoints\\best_model.pt",
+  "base_seed": 42,
+  "eval_steps": 250,
+  "batch_size": 1,
+  "n_batches": 250,
+  "n_seed_records": 250,
+  "loaded_epoch": 2,
+  "contract_version": "stage2-stage7-full-pipeline-v2",
+  "model_variant": "m2",
+  "encoder_input_channels": 12,
+  "ablation": {
+    "u_zero": true,
+    "film_off": false,
+    "stage6_scaling_off": false,
+    "all_off": false
+  },
+  "test_loss_total": 4.539963006496429,
+  "test_rmse": 1.4887361161708832,
+  "test_mse": 3.191889419078827,
+  "test_corr": 0.7754879587292671,
+  "test_pcc": 0.7754879587292671,
+  "test_prd": 84.4460138244629
+}
