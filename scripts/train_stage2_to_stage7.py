@@ -111,6 +111,13 @@ def main() -> None:
     ap.add_argument("--grad-clip-norm", type=float, default=1.0)
     ap.add_argument("--device", type=str, default="auto")
     ap.add_argument("--model-variant", choices=["m0", "m1", "m2"], default="m2")
+    ap.add_argument("--ablate-u-zero", action="store_true", help="Set Stage-4 uncertainty maps to zero before Stage-5.")
+    ap.add_argument("--ablate-film-off", action="store_true", help="Disable FiLM by forcing gamma=1, beta=0.")
+    ap.add_argument(
+        "--ablate-stage6-scaling-off",
+        action="store_true",
+        help="Disable Stage-6 corruption-probability scaling (recon *= 1 + probs).",
+    )
     ap.add_argument("--amp", action="store_true")
     ap.add_argument("--full-dataset-epoch", action="store_true", help="Use full DataLoader traversal for each epoch")
     ap.add_argument("--num-workers", type=int, default=0, help="DataLoader workers for full-dataset mode")
@@ -159,6 +166,9 @@ def main() -> None:
         scheduler_step_size=int(args.scheduler_step_size),
         scheduler_gamma=float(args.scheduler_gamma),
         model_variant=str(args.model_variant),
+        ablate_uncertainty_maps_zero=bool(args.ablate_u_zero),
+        ablate_film_identity=bool(args.ablate_film_off),
+        ablate_stage6_prob_scaling_off=bool(args.ablate_stage6_scaling_off),
     )
     optimizer = trainer.optimizer
     scheduler = trainer.scheduler
@@ -174,6 +184,9 @@ def main() -> None:
     print(f"cuDNN enabled       : {torch.backends.cudnn.enabled}", flush=True)
     print(f"AMP enabled         : {bool(args.amp)}", flush=True)
     print(f"CUBLAS_WORKSPACE    : {os.environ.get('CUBLAS_WORKSPACE_CONFIG', '<unset>')}", flush=True)
+    print(f"Ablate u=0          : {bool(args.ablate_u_zero)}", flush=True)
+    print(f"Ablate FiLM         : {bool(args.ablate_film_off)}", flush=True)
+    print(f"Ablate Stage6 scale : {bool(args.ablate_stage6_scaling_off)}", flush=True)
     print("=" * 72, flush=True)
 
     all_seed_records: list[dict[str, int]] = []
@@ -375,6 +388,9 @@ def main() -> None:
                         "base_seed": base_seed,
                         "model_variant": str(args.model_variant),
                         "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
+                        "ablate_u_zero": bool(args.ablate_u_zero),
+                        "ablate_film_off": bool(args.ablate_film_off),
+                        "ablate_stage6_scaling_off": bool(args.ablate_stage6_scaling_off),
                     }
                     save_checkpoint(
                         path=best_model_path,
@@ -493,6 +509,9 @@ def main() -> None:
         "base_seed": base_seed,
         "model_variant": str(args.model_variant),
         "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
+        "ablate_u_zero": bool(args.ablate_u_zero),
+        "ablate_film_off": bool(args.ablate_film_off),
+        "ablate_stage6_scaling_off": bool(args.ablate_stage6_scaling_off),
     }
 
     ckpt_path = layout.checkpoints / f"{run_id}_stage6_torch.pt"
@@ -566,6 +585,9 @@ def main() -> None:
         "final_val_loss_total": float(final_val.get("val_loss_total", float("nan"))),
         "model_variant": str(args.model_variant),
         "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
+        "ablate_u_zero": bool(args.ablate_u_zero),
+        "ablate_film_off": bool(args.ablate_film_off),
+        "ablate_stage6_scaling_off": bool(args.ablate_stage6_scaling_off),
         "checkpoint": str((best_model_path or ckpt_path).resolve()),
     }
     if args.metrics_json:
@@ -587,6 +609,9 @@ def main() -> None:
             scheduler_step_size=int(args.scheduler_step_size),
             scheduler_gamma=float(args.scheduler_gamma),
             model_variant=str(args.model_variant),
+            ablate_uncertainty_maps_zero=bool(args.ablate_u_zero),
+            ablate_film_identity=bool(args.ablate_film_off),
+            ablate_stage6_prob_scaling_off=bool(args.ablate_stage6_scaling_off),
         )
         reloaded = load_checkpoint(
             path=ckpt_path,

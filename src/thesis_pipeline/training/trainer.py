@@ -37,6 +37,9 @@ class Stage2ToStage7Trainer:
         scheduler_step_size: int = 1,
         scheduler_gamma: float = 0.98,
         model_variant: str = "m2",
+        ablate_uncertainty_maps_zero: bool = False,
+        ablate_film_identity: bool = False,
+        ablate_stage6_prob_scaling_off: bool = False,
     ) -> "Stage2ToStage7Trainer":
         dev = resolve_device(device)
         model = model.to(dev)
@@ -45,6 +48,9 @@ class Stage2ToStage7Trainer:
             noise_pools_dir=noise_pools_dir,
             device=dev,
             model_variant=model_variant,
+            ablate_uncertainty_maps_zero=bool(ablate_uncertainty_maps_zero),
+            ablate_film_identity=bool(ablate_film_identity),
+            ablate_stage6_prob_scaling_off=bool(ablate_stage6_prob_scaling_off),
         )
         if optimizer is None:
             optimizer = torch.optim.AdamW(

@@ -11,7 +11,7 @@ from torch import nn
 from thesis_pipeline.encoder.adaptive_conditioning import FailureAwareEncoderTorch
 from thesis_pipeline.pipeline.runtime_states import PipelineRuntimeState
 from thesis_pipeline.pipeline.stage2_ops import apply_stage2
-from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
+from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs, Stage5Inputs
 from thesis_pipeline.pipeline.tensor_layout import assert_time_lead, to_time_lead
 from thesis_pipeline.preprocess.anchored_normalize import apply_stage3_anchored
 from thesis_pipeline.uncertainty.uncertainty_heads import estimate_overlap_representation
@@ -25,6 +25,7 @@ class MultiTaskReconstructionHead(nn.Module):
     def __init__(self, d_model: int = 128, n_leads: int = 12) -> None:
         super().__init__()
         self.n_leads = int(n_leads)
+        self.enable_prob_scaling = True
         self.denoise_head = nn.Linear(d_model, self.n_leads)
         self.missing_lead_head = nn.Linear(d_model, self.n_leads)
         self.temporal_restore_head = nn.Linear(d_model, self.n_leads)
@@ -60,7 +61,8 @@ class MultiTaskReconstructionHead(nn.Module):
             raise ValueError(f"Stage6 expected corruption_probs rank-1/2, got {tuple(probs_raw.shape)}")
         if probs.shape[0] != 1 and probs.shape[0] != recon.shape[0]:
             raise ValueError(f"Stage6 corruption_probs batch mismatch: probs={tuple(probs.shape)} recon={tuple(recon.shape)}")
-        recon = recon * (1.0 + probs)
+        if self.enable_prob_scaling:
+            recon = recon * (1.0 + probs)
         out = {
             "denoised_tensor": den.squeeze(0) if stage3_tensor.ndim == 2 else den,
             "missing_lead_tensor": miss.squeeze(0) if stage3_tensor.ndim == 2 else miss,
@@ -159,6 +161,9 @@ class FailureAwarePhysioPipelineTorch:
     n_leads: int = 12
     encoder_d_model: int = 128
     model_variant: str = "m2"
+    ablate_uncertainty_maps_zero: bool = False
+    ablate_film_identity: bool = False
+    ablate_stage6_prob_scaling_off: bool = False
 
     def __post_init__(self) -> None:
         self.encoder = FailureAwareEncoderTorch(
@@ -255,6 +260,28 @@ class FailureAwarePhysioPipelineTorch:
             stage3_preprocessed_tensor,
             clean_ecg_normalized,
         )
+
+        if self.ablate_uncertainty_maps_zero or self.ablate_film_identity:
+            u = stage4_uncertainty_outputs.uncertainty_maps
+            g = stage4_uncertainty_outputs.film_gamma
+            b = stage4_uncertainty_outputs.film_beta
+            if isinstance(u, torch.Tensor):
+                u_eff = torch.zeros_like(u) if self.ablate_uncertainty_maps_zero else u
+                g_eff = torch.ones_like(g) if self.ablate_film_identity else g
+                b_eff = torch.zeros_like(b) if self.ablate_film_identity else b
+            else:
+                u_eff = np.zeros_like(u) if self.ablate_uncertainty_maps_zero else u
+                g_eff = np.ones_like(g) if self.ablate_film_identity else g
+                b_eff = np.zeros_like(b) if self.ablate_film_identity else b
+            stage4_uncertainty_outputs = Stage4Outputs(
+                uncertainty_maps=u_eff,
+                corruption_probs=stage4_uncertainty_outputs.corruption_probs,
+                epistemic_scores=stage4_uncertainty_outputs.epistemic_scores,
+                aleatoric_scores=stage4_uncertainty_outputs.aleatoric_scores,
+                film_gamma=g_eff,
+                film_beta=b_eff,
+            )
+
         overlap_representation = estimate_overlap_representation(stage4_uncertainty_outputs.corruption_probs)
         film_conditioning_tensor = {
             "gamma": stage4_uncertainty_outputs.film_gamma,
@@ -267,11 +294,19 @@ class FailureAwarePhysioPipelineTorch:
         )
         stage5_encoder_inputs, stage5_latent_embeddings = self.encoder.encode(stage5_contract_inputs)
 
-        reconstruction_outputs = stage6_model(
-            stage3_tensor=stage3_preprocessed_tensor,
-            latent_embeddings=stage5_latent_embeddings,
-            stage4_outputs=stage4_uncertainty_outputs,
-        )
+        prev_prob_scaling = None
+        if self.ablate_stage6_prob_scaling_off and isinstance(stage6_model, MultiTaskReconstructionHead):
+            prev_prob_scaling = bool(stage6_model.enable_prob_scaling)
+            stage6_model.enable_prob_scaling = False
+        try:
+            reconstruction_outputs = stage6_model(
+                stage3_tensor=stage3_preprocessed_tensor,
+                latent_embeddings=stage5_latent_embeddings,
+                stage4_outputs=stage4_uncertainty_outputs,
+            )
+        finally:
+            if prev_prob_scaling is not None and isinstance(stage6_model, MultiTaskReconstructionHead):
+                stage6_model.enable_prob_scaling = prev_prob_scaling
         if "reconstructed_tensor" not in reconstruction_outputs:
             raise ValueError("Stage6 model must output key 'reconstructed_tensor'.")
 
@@ -314,6 +349,9 @@ class FailureAwarePhysioPipeline:
     device: torch.device = field(default_factory=lambda: torch.device("cpu"))
     stage6_model: nn.Module | None = None
     model_variant: str = "m2"
+    ablate_uncertainty_maps_zero: bool = False
+    ablate_film_identity: bool = False
+    ablate_stage6_prob_scaling_off: bool = False
 
     def run(
         self,
@@ -331,6 +369,9 @@ class FailureAwarePhysioPipeline:
             noise_pools_dir=self.noise_pools_dir,
             device=self.device,
             model_variant=self.model_variant,
+            ablate_uncertainty_maps_zero=bool(self.ablate_uncertainty_maps_zero),
+            ablate_film_identity=bool(self.ablate_film_identity),
+            ablate_stage6_prob_scaling_off=bool(self.ablate_stage6_prob_scaling_off),
         )
         stage6 = self.stage6_model if self.stage6_model is not None else MultiTaskReconstructionHead()
         stage6 = stage6.to(self.device)
