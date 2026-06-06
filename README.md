@@ -23,7 +23,10 @@ ecg_thesis/
 		impedance_dict/
 	src/
 		thesis_pipeline/      # python package (loaders, corruption, preprocessing, etc.)
-	scripts/                # runnable entrypoints
+	scripts/                # see scripts/README.md (3 folders, 10 scripts)
+		pipeline/             # train, eval, replay
+		experiments/          # BAFF, convergence, ablations
+		diagnostics/          # FiLM / param audits
 	docs/                   # design + mapping docs
 ```
 
@@ -35,39 +38,22 @@ Core design: **hybrid dynamic corruption**
 ## Quick start
 
 1. (Optional) Create a venv.
-2. Install dependencies when you’re ready (see `requirements.txt`).
-3. Run dataset integrity + metadata checks:
+2. Install dependencies when ready (see `requirements.txt`).
+3. See **`scripts/README.md`** for all commands.
 
 ```powershell
 cd d:\VSCode\THESIS\Defense-Setup\ecg_thesis
-python -m scripts.check_ptbxl_integrity
-python -m scripts.inspect_ptbxl_metadata
+$env:PYTHONPATH='src'
+python scripts/pipeline/train_stage2_to_stage7.py --help
 ```
 
-## Stage 2 — Artifact / corruption injection
-
-- Baseline engine: `src/thesis_pipeline/corruption/`
-- Experimental latent engine: `src/thesis_pipeline/corruption_latent/`
-- Docs: `docs/corruption_spec.md`, `docs/latent_model_spec.md`
-
-Validation utilities:
+## Stage 2 — noise pools (one-time setup)
 
 ```powershell
-# Strict SNR scaling correctness
-python -m scripts.validate_snr --snr-db 10
-
-# Build fs500 NSTDB noise pools from raw PhysioNet download
-python -m scripts.prepare_nstdb_noise_pools --nstdb-root data/raw/nstdb/1.0.0 --target-fs 500
-
-# PSD sanity fractions for NSTDB noise pools (requires pools under data/noise_pools/nstdb/...)
-python -m scripts.validate_psd --fs 500 --out outputs/plots/psd_noise_pools_fs500.png
-
-# Clean vs corrupted overlay (baseline)
-python -m scripts.visualize_corruption --system baseline --fs 500 --seconds 10 --out outputs/plots/overlay_baseline_fs500.png
-
-# Clean vs corrupted overlay (latent coupled)
-python -m scripts.visualize_corruption --system latent --fs 500 --seconds 10 --out outputs/plots/overlay_latent_fs500.png
+python scripts/pipeline/prepare_nstdb_noise_pools.py --nstdb-root data/raw/nstdb/1.0.0 --target-fs 500
 ```
+
+Corruption engines live in `src/thesis_pipeline/corruption/` and `corruption_latent/`. See `docs/corruption_spec.md`.
 
 ## How this maps to your thesis stages
 

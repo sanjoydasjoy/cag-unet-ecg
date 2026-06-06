@@ -14,7 +14,7 @@ import matplotlib.patheffects as pe
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Polygon
 from matplotlib.colors import to_rgb
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _ANCHORED_PATH = _PROJECT_ROOT / "src" / "thesis_pipeline" / "preprocess" / "anchored_normalize.py"
 
 OUTPUT_STEM = "stage3_anchored_normalization_q1"

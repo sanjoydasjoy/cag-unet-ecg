@@ -19,7 +19,7 @@ from pathlib import Path
 
 import graphviz
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _STAGE4_PATH = _PROJECT_ROOT / "src" / "models" / "stage4_uncertainty.py"
 _EST_PATH = _PROJECT_ROOT / "src" / "thesis_pipeline" / "uncertainty" / "estimator.py"
 _RT_PATH = _PROJECT_ROOT / "src" / "thesis_pipeline" / "pipeline" / "runtime_graph.py"

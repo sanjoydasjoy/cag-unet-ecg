@@ -26,10 +26,10 @@ from pathlib import Path
 
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
-TRAIN_SCRIPT = PROJECT_ROOT / "scripts" / "train_stage2_to_stage7.py"
-EVAL_SCRIPT = PROJECT_ROOT / "scripts" / "eval_stage2_to_stage7.py"
+TRAIN_SCRIPT = PROJECT_ROOT / "scripts" / "pipeline" / "train_stage2_to_stage7.py"
+EVAL_SCRIPT = PROJECT_ROOT / "scripts" / "pipeline" / "eval_stage2_to_stage7.py"
 
 ARMS = ("baseline", "latent")
 

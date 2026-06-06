@@ -16,7 +16,7 @@ from pathlib import Path
 
 import graphviz
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _STAGE4_PATH = _PROJECT_ROOT / "src" / "models" / "stage4_uncertainty.py"
 
 OUTPUT_STEM = "stage4_conceptual_flow_v2"

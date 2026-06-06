@@ -39,8 +39,16 @@ def main() -> None:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    eval_script = Path(__file__).resolve().parent / "eval_stage2_to_stage7.py"
+    project_root = Path(__file__).resolve().parents[2]
+    eval_script = project_root / "scripts" / "pipeline" / "eval_stage2_to_stage7.py"
     summary_rows: list[dict] = []
+
+    def _child_env() -> dict[str, str]:
+        env = os.environ.copy()
+        src = str(project_root / "src")
+        prev = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = src if not prev else f"{src}{os.pathsep}{prev}"
+        return env
 
     for name, extra_flags in ABLATION_MODES:
         metrics_path = out_dir / f"eval_{name}.json"
@@ -63,12 +71,7 @@ def main() -> None:
         print(f"\n{'=' * 72}\nABLATION EVAL: {name}\n{'=' * 72}")
         print(" ".join(cmd), flush=True)
 
-        # Environment setup for child process
-        new_env = os.environ.copy()
-        new_env["PYTHONPATH"] = "/kaggle/working/ecg_thesis"
-        
-        # Execute the subprocess
-        subprocess.run(cmd, env=new_env, check=True)
+        subprocess.run(cmd, env=_child_env(), check=True, cwd=str(project_root))
 
         # Load results
         row = json.loads(metrics_path.read_text(encoding="utf-8"))
