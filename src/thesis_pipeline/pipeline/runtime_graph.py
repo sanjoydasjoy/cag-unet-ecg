@@ -14,6 +14,7 @@ from thesis_pipeline.pipeline.stage2_ops import apply_stage2
 from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs, Stage5Inputs
 from thesis_pipeline.pipeline.tensor_layout import assert_time_lead, to_time_lead
 from thesis_pipeline.preprocess.anchored_normalize import apply_stage3_anchored
+from thesis_pipeline.training.metrics import differentiable_batch_pcc
 from thesis_pipeline.uncertainty.uncertainty_heads import estimate_overlap_representation
 from thesis_pipeline.uncertainty.estimator import CorruptionUncertaintyEstimator
 from models.stage4_uncertainty import Stage4MCUncertaintyEstimator
@@ -104,24 +105,21 @@ def _stage7_losses_torch(
     )
     if loss_stage4_scout is None:
         loss_stage4_scout = torch.as_tensor(0.0, dtype=loss_reconstruction.dtype, device=loss_reconstruction.device)
-    clean_flat = clean.reshape(clean.shape[0], -1) if clean.ndim == 3 else clean.reshape(1, -1)
-    recon_flat = recon.reshape(recon.shape[0], -1) if recon.ndim == 3 else recon.reshape(1, -1)
-    clean_centered = clean_flat - clean_flat.mean(dim=1, keepdim=True)
-    recon_centered = recon_flat - recon_flat.mean(dim=1, keepdim=True)
-    numerator = torch.sum(clean_centered * recon_centered, dim=1)
-    denominator = torch.sqrt(torch.sum(clean_centered**2, dim=1) * torch.sum(recon_centered**2, dim=1) + 1e-8)
-    pcc = torch.mean(numerator / denominator)
+    pcc = differentiable_batch_pcc(clean, recon)
     loss_pcc = 1.0 - pcc
+    is_m2 = model_variant == "m2"
+    scout_weight = 0.25 if is_m2 else 1.0
+    pcc_weight = 1.0 if is_m2 else 0.0
     loss_total = (
         loss_reconstruction
         + 0.25 * loss_morphology
         + 0.15 * loss_physiology
         + 0.05 * loss_representation
         + 0.10 * loss_task_consistency
-        + 1.0 * loss_stage4_scout
+        + scout_weight * loss_stage4_scout
     )
-    if str(model_variant).lower() == "m2":
-        loss_total = loss_total + 0.25 * loss_pcc
+    if is_m2:
+        loss_total += pcc_weight * loss_pcc
     return {
         "loss_reconstruction": loss_reconstruction,
         "loss_morphology": loss_morphology,

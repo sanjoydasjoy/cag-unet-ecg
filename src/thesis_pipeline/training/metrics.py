@@ -11,12 +11,16 @@ def _corrcoef_1d(x: torch.Tensor, y: torch.Tensor, eps: float = 1e-8) -> torch.T
     return num / den
 
 
+def differentiable_batch_pcc(clean: torch.Tensor, recon: torch.Tensor) -> torch.Tensor:
+    return _corrcoef_1d(clean.reshape(-1), recon.reshape(-1))
+
+
 def compute_batch_metrics(clean: torch.Tensor, recon: torch.Tensor) -> dict[str, float]:
     if clean.shape != recon.shape:
         raise ValueError(f"clean/recon shape mismatch: {tuple(clean.shape)} vs {tuple(recon.shape)}")
     mse = torch.mean((clean - recon) ** 2)
     rmse = torch.sqrt(mse + 1e-12)
-    corr = _corrcoef_1d(clean.reshape(-1), recon.reshape(-1))
+    corr = differentiable_batch_pcc(clean, recon)
     prd = 100.0 * torch.linalg.norm(clean - recon) / (torch.linalg.norm(clean) + 1e-8)
     return {
         "mse": float(mse.detach().cpu()),

@@ -81,8 +81,6 @@ def train_one_epoch(
                     continue
                 raise ValueError("Pre-optimizer contract violation: non-finite gradient.")
         trainer.optimizer_step()
-        if trainer.scheduler is not None:
-            trainer.scheduler.step()
 
         loss_total += float(loss.detach().cpu())
         m = compute_batch_metrics(outputs["clean_tensor"], outputs["reconstructed_tensor"])

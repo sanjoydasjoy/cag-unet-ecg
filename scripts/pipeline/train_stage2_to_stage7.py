@@ -329,6 +329,8 @@ def main() -> None:
                 total_steps=n_val_steps,
                 epoch_label=epoch_label,
             )
+            if scheduler is not None:
+                scheduler.step()
             epoch_dt = time.perf_counter() - epoch_t0
 
             epoch_rows.append(
@@ -364,7 +366,53 @@ def main() -> None:
                 f"val={int(val_metrics.get('skipped_batches', 0.0))}"
             )
 
-            if float(val_metrics["rmse"]) < best_val_rmse:
+            if args.model_variant == "m2":
+                if float(val_metrics["pcc"]) > best_val_pcc:
+                    best_val_rmse = float(val_metrics["rmse"])
+                    best_val_pcc = float(val_metrics["pcc"])
+                    best_val_prd = float(val_metrics["prd"])
+                    best_epoch = epoch
+                    if best_model_path is not None:
+                        best_config_snapshot = {
+                            "mode": str(args.mode),
+                            "train_arm": str(args.mode),
+                            "fs": int(args.fs),
+                            "lr": float(args.lr),
+                            "weight_decay": float(args.weight_decay),
+                            "scheduler_step_size": int(args.scheduler_step_size),
+                            "scheduler_gamma": float(args.scheduler_gamma),
+                            "batch_size": int(args.batch_size),
+                            "steps_per_epoch": int(train_batches_per_epoch),
+                            "val_steps_per_epoch": int(val_batches_per_epoch),
+                            "full_dataset_epoch": bool(full_dataset_mode),
+                            "train_dataset_size": int(len(train_df)),
+                            "val_dataset_size": int(len(val_df)),
+                            "epochs": int(args.epochs),
+                            "base_seed": base_seed,
+                            "model_variant": str(args.model_variant),
+                            "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
+                            "ablate_u_zero": bool(args.ablate_u_zero),
+                            "ablate_film_off": bool(args.ablate_film_off),
+                            "ablate_stage6_scaling_off": bool(args.ablate_stage6_scaling_off),
+                        }
+                        save_checkpoint(
+                            path=best_model_path,
+                            model=trainer.model,
+                            encoder=trainer.runtime_graph.encoder,
+                            stage4_model=trainer.runtime_graph.stage4_model,
+                            optimizer=optimizer,
+                            scheduler=scheduler,
+                            epoch=epoch,
+                            seed_manifest={"base_seed": base_seed, "records": all_seed_records},
+                            config_snapshot=best_config_snapshot,
+                            best_metrics={
+                                "best_epoch": int(best_epoch),
+                                "best_val_rmse": float(best_val_rmse),
+                                "best_val_pcc": float(best_val_pcc),
+                                "best_val_prd": float(best_val_prd),
+                            },
+                        )
+            elif float(val_metrics["rmse"]) < best_val_rmse:
                 best_val_rmse = float(val_metrics["rmse"])
                 best_val_pcc = float(val_metrics["pcc"])
                 best_val_prd = float(val_metrics["prd"])
