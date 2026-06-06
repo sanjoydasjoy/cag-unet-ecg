@@ -78,6 +78,7 @@ def _stage7_losses_torch(
     reconstruction_outputs: dict[str, torch.Tensor],
     latent: torch.Tensor,
     loss_stage4_scout: torch.Tensor | None = None,
+    model_variant: str = "m2",
 ) -> dict[str, torch.Tensor]:
     """Stage 7 losses in anchored normalized space (matches Stage 3 / Stage 6)."""
     clean = clean_normalized
@@ -103,6 +104,14 @@ def _stage7_losses_torch(
     )
     if loss_stage4_scout is None:
         loss_stage4_scout = torch.as_tensor(0.0, dtype=loss_reconstruction.dtype, device=loss_reconstruction.device)
+    clean_flat = clean.reshape(clean.shape[0], -1) if clean.ndim == 3 else clean.reshape(1, -1)
+    recon_flat = recon.reshape(recon.shape[0], -1) if recon.ndim == 3 else recon.reshape(1, -1)
+    clean_centered = clean_flat - clean_flat.mean(dim=1, keepdim=True)
+    recon_centered = recon_flat - recon_flat.mean(dim=1, keepdim=True)
+    numerator = torch.sum(clean_centered * recon_centered, dim=1)
+    denominator = torch.sqrt(torch.sum(clean_centered**2, dim=1) * torch.sum(recon_centered**2, dim=1) + 1e-8)
+    pcc = torch.mean(numerator / denominator)
+    loss_pcc = 1.0 - pcc
     loss_total = (
         loss_reconstruction
         + 0.25 * loss_morphology
@@ -111,6 +120,8 @@ def _stage7_losses_torch(
         + 0.10 * loss_task_consistency
         + 1.0 * loss_stage4_scout
     )
+    if str(model_variant).lower() == "m2":
+        loss_total = loss_total + 0.25 * loss_pcc
     return {
         "loss_reconstruction": loss_reconstruction,
         "loss_morphology": loss_morphology,
@@ -118,6 +129,7 @@ def _stage7_losses_torch(
         "loss_representation": loss_representation,
         "loss_task_consistency": loss_task_consistency,
         "loss_stage4_scout": loss_stage4_scout,
+        "loss_pcc": loss_pcc,
         "loss_total": loss_total,
     }
 
@@ -295,7 +307,8 @@ class FailureAwarePhysioPipelineTorch:
         stage5_encoder_inputs, stage5_latent_embeddings = self.encoder.encode(stage5_contract_inputs)
 
         prev_prob_scaling = None
-        if self.ablate_stage6_prob_scaling_off and isinstance(stage6_model, MultiTaskReconstructionHead):
+        disable_prob_scaling = self.ablate_stage6_prob_scaling_off or str(self.model_variant).lower() == "m2"
+        if disable_prob_scaling and isinstance(stage6_model, MultiTaskReconstructionHead):
             prev_prob_scaling = bool(stage6_model.enable_prob_scaling)
             stage6_model.enable_prob_scaling = False
         try:
@@ -317,6 +330,7 @@ class FailureAwarePhysioPipelineTorch:
             reconstruction_outputs,
             stage5_latent_embeddings,
             self.stage4_estimator.last_scout_loss,
+            model_variant=self.model_variant,
         )
         if enforce_contracts and not bool(torch.isfinite(stage7_loss_system["loss_total"]).item()):
             raise ValueError("Pre-optimizer contract violation: loss_total is non-finite.")

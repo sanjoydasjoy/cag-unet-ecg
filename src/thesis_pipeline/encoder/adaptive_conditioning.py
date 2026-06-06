@@ -80,6 +80,11 @@ class FailureAwareEncoderTorch(nn.Module):
             nn.Linear(self.n_leads, self.n_leads),
             nn.Sigmoid(),
         )
+        self.m2_temporal_film_conv = nn.Sequential(
+            nn.Conv1d(self.n_leads, 64, kernel_size=3, padding=1),
+            nn.GELU(),
+            nn.Conv1d(64, self.d_model * 2, kernel_size=3, padding=1),
+        )
 
     def encode(self, stage5_inputs: Stage5Inputs) -> tuple[Stage5Inputs, torch.Tensor]:
         x = stage5_inputs.ecg_tensor
@@ -150,6 +155,19 @@ class FailureAwareEncoderTorch(nn.Module):
 
         # Conv1d expects (B, C, T), where C is lead/channel dimension.
         feats = self.temporal_conv(x_batch.transpose(1, 2)).transpose(1, 2)
+        if self.model_variant == "m2":
+            if u_batch.shape[0] != feats.shape[0]:
+                raise ValueError(f"M2 temporal FiLM batch mismatch: u={tuple(u_batch.shape)} feats={tuple(feats.shape)}")
+            if u_batch.shape[1] != feats.shape[1]:
+                raise ValueError(f"M2 temporal FiLM time mismatch: u={tuple(u_batch.shape)} feats={tuple(feats.shape)}")
+            temp_out = self.m2_temporal_film_conv(u_batch.transpose(1, 2))
+            gamma_t, beta_t = torch.chunk(temp_out, chunks=2, dim=1)
+            feats_bct = feats.transpose(1, 2)
+            if gamma_t.shape != feats_bct.shape or beta_t.shape != feats_bct.shape:
+                raise ValueError(
+                    f"M2 temporal FiLM shape mismatch: gamma={tuple(gamma_t.shape)} beta={tuple(beta_t.shape)} feats={tuple(feats_bct.shape)}"
+                )
+            feats = (feats_bct * gamma_t + beta_t).transpose(1, 2)
         latent_seq = self.norm(self.transformer(feats))
         if x_in.ndim == 2:
             latent_seq = latent_seq.squeeze(0)
