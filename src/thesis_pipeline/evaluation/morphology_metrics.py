@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import torch
+import warnings
 
 try:
     import neurokit2 as nk
@@ -49,36 +50,58 @@ def _extract_beat_intervals_ms(
         return {}
 
     p_onsets = np.asarray(waves.get("ECG_P_Onsets", []), dtype=np.float64)
+    q_onsets = np.asarray(waves.get("ECG_Q_Onsets", []), dtype=np.float64)
     r_onsets = np.asarray(waves.get("ECG_R_Onsets", []), dtype=np.float64)
-    r_offsets = np.asarray(waves.get("ECG_R_Offsets", []), dtype=np.float64)
+    s_offsets = np.asarray(waves.get("ECG_S_Offsets", []), dtype=np.float64)
     t_offsets = np.asarray(waves.get("ECG_T_Offsets", []), dtype=np.float64)
     r_locs = np.asarray(rpeaks.get("ECG_R_Peaks", []), dtype=np.float64)
 
-    p_onsets = p_onsets[np.isfinite(p_onsets)]
-    r_onsets = r_onsets[np.isfinite(r_onsets)]
-    r_offsets = r_offsets[np.isfinite(r_offsets)]
-    t_offsets = t_offsets[np.isfinite(t_offsets)]
     r_locs = r_locs[np.isfinite(r_locs)].astype(np.int64)
 
     if r_locs.size == 0:
         return {}
+
+    expected = int(r_locs.size)
+    for name, arr in (
+        ("ECG_P_Onsets", p_onsets),
+        ("ECG_Q_Onsets", q_onsets),
+        ("ECG_R_Onsets", r_onsets),
+        ("ECG_S_Offsets", s_offsets),
+        ("ECG_T_Offsets", t_offsets),
+    ):
+        if arr.size != expected:
+            warnings.warn(
+                f"NeuroKit delineation length mismatch for {name}: got {arr.size}, expected {expected}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+    def _safe_value(arr: np.ndarray, idx: int) -> float:
+        if idx < 0 or idx >= arr.size:
+            return float("nan")
+        return float(arr[idx])
 
     beat_map: dict[int, dict[str, float]] = {}
     rr_samples = np.diff(r_locs) if r_locs.size > 1 else np.array([], dtype=np.float64)
 
     for beat_idx, r_peak in enumerate(r_locs):
         intervals: dict[str, float] = {}
+        p_on = _safe_value(p_onsets, beat_idx)
+        q_on = _safe_value(q_onsets, beat_idx)
+        r_on = _safe_value(r_onsets, beat_idx)
+        s_off = _safe_value(s_offsets, beat_idx)
+        t_off = _safe_value(t_offsets, beat_idx)
 
-        if beat_idx < len(p_onsets) and beat_idx < len(r_onsets):
-            pr_samples = max(float(r_onsets[beat_idx] - p_onsets[beat_idx]), 0.0)
+        if np.isfinite(p_on) and np.isfinite(r_on):
+            pr_samples = max(float(r_on - p_on), 0.0)
             intervals["pr_ms"] = (pr_samples / fs_hz) * 1000.0
 
-        if beat_idx < len(r_onsets) and beat_idx < len(r_offsets):
-            qrs_samples = max(float(r_offsets[beat_idx] - r_onsets[beat_idx]), 0.0)
+        if np.isfinite(q_on) and np.isfinite(s_off):
+            qrs_samples = max(float(s_off - q_on), 0.0)
             intervals["qrs_ms"] = (qrs_samples / fs_hz) * 1000.0
 
-        if beat_idx < len(r_onsets) and beat_idx < len(t_offsets):
-            qt_samples = max(float(t_offsets[beat_idx] - r_onsets[beat_idx]), 0.0)
+        if np.isfinite(q_on) and np.isfinite(t_off):
+            qt_samples = max(float(t_off - q_on), 0.0)
             intervals["qt_ms"] = (qt_samples / fs_hz) * 1000.0
 
             if beat_idx < len(rr_samples):
@@ -118,6 +141,31 @@ def _record_morphology_success(matched_pairs: list[tuple[int, int]], *error_list
     return any(len(errors) > 0 for errors in error_lists)
 
 
+def _distribution_stats_ms(values: list[float]) -> dict[str, float]:
+    arr = np.asarray(values, dtype=np.float64)
+    arr = arr[np.isfinite(arr)]
+    if arr.size == 0:
+        return {
+            "mean_ms": float("nan"),
+            "median_ms": float("nan"),
+            "std_ms": float("nan"),
+            "iqr_ms": float("nan"),
+        }
+    return {
+        "mean_ms": float(np.nanmean(arr)),
+        "median_ms": float(np.nanmedian(arr)),
+        "std_ms": float(np.nanstd(arr)),
+        "iqr_ms": float(np.nanpercentile(arr, 75) - np.nanpercentile(arr, 25)),
+    }
+
+
+def _nanmean_list(values: list[float]) -> float:
+    arr = np.asarray(values, dtype=np.float64)
+    if np.all(~np.isfinite(arr)):
+        return float("nan")
+    return float(np.nanmean(arr))
+
+
 def compute_morphology_metrics(
     clean: torch.Tensor | np.ndarray,
     reconstructed: torch.Tensor | np.ndarray,
@@ -140,11 +188,10 @@ def compute_morphology_metrics(
     3. Delineate beats independently in clean and reconstructed signals.
     4. Compare interval values only on matched beats.
 
-    Mathematical definitions (matched-beat mean absolute error):
-    - pr_error_ms = mean(|PR_clean - PR_recon|) over matched beats with valid PR
-    - qrs_error_ms = mean(|QRS_clean - QRS_recon|) over matched beats with valid QRS
-    - qt_error_ms = mean(|QT_clean - QT_recon|) over matched beats with valid QT
-    - qtc_error_ms = mean(|QTc_clean - QTc_recon|) over matched beats with valid QTc
+    Mathematical definitions:
+    - Beat-level errors are absolute interval differences on matched beats.
+    - Primary reported metrics (`*_error_ms`) are robust medians over valid beat errors.
+    - Secondary metrics include mean / median / std / IQR in milliseconds.
 
     Units:
     - All interval errors are reported in milliseconds (ms).
@@ -159,10 +206,10 @@ def compute_morphology_metrics(
     - Delineation or peak detection failure for a record -> record counted as failed.
     - No matched peaks -> record counted as failed; interval metrics are NaN for that record.
     - Failed records are included in `morphology_failed_records`.
-    - Returned interval metrics use nanmean across valid record-level values; NaNs are
-      excluded from means but preserved through success/failure counters.
+    - Returned interval metrics exclude invalid beats (NaN delineation points) and
+      preserve record-level success/failure counters.
     - Metrics are conditional on successful signal delineation; success rate must
-      be reported alongside mean error.
+      be reported alongside interval statistics.
     """
     clean_np = _to_numpy(clean)
     recon_np = _to_numpy(reconstructed)
@@ -211,33 +258,44 @@ def compute_morphology_metrics(
 
         if _record_morphology_success(matched_pairs, pr_errs, qrs_errs, qt_errs, qtc_errs):
             success_records += 1
-            pr_errors.append(float(np.mean(pr_errs)) if pr_errs else float("nan"))
-            qrs_errors.append(float(np.mean(qrs_errs)) if qrs_errs else float("nan"))
-            qt_errors.append(float(np.mean(qt_errs)) if qt_errs else float("nan"))
-            qtc_errors.append(float(np.mean(qtc_errs)) if qtc_errs else float("nan"))
-        else:
-            pr_errors.append(float("nan"))
-            qrs_errors.append(float("nan"))
-            qt_errors.append(float("nan"))
-            qtc_errors.append(float("nan"))
+            pr_errors.extend(pr_errs)
+            qrs_errors.extend(qrs_errs)
+            qt_errors.extend(qt_errs)
+            qtc_errors.extend(qtc_errs)
 
     failed_records = total_records - success_records
 
-    def _nanmean(values: list[float]) -> float:
-        arr = np.asarray(values, dtype=np.float64)
-        if np.all(~np.isfinite(arr)):
-            return float("nan")
-        return float(np.nanmean(arr))
-
     success_rate = float(success_records / total_records) if total_records > 0 else float("nan")
+    pr_stats = _distribution_stats_ms(pr_errors)
+    qrs_stats = _distribution_stats_ms(qrs_errors)
+    qt_stats = _distribution_stats_ms(qt_errors)
+    qtc_stats = _distribution_stats_ms(qtc_errors)
 
     return {
-        "pr_error_ms": _nanmean(pr_errors),
-        "qrs_error_ms": _nanmean(qrs_errors),
-        "qt_error_ms": _nanmean(qt_errors),
-        "qtc_error_ms": _nanmean(qtc_errors),
-        "beat_coverage_ratio": _nanmean(beat_coverage_ratios),
-        "morphology_beat_coverage_ratio": _nanmean(beat_coverage_ratios),
+        # Primary morphology reporting uses robust median statistics.
+        "pr_error_ms": pr_stats["median_ms"],
+        "qrs_error_ms": qrs_stats["median_ms"],
+        "qt_error_ms": qt_stats["median_ms"],
+        "qtc_error_ms": qtc_stats["median_ms"],
+        # Secondary and distributional morphology statistics.
+        "pr_error_mean_ms": pr_stats["mean_ms"],
+        "pr_error_median_ms": pr_stats["median_ms"],
+        "pr_error_std_ms": pr_stats["std_ms"],
+        "pr_error_iqr_ms": pr_stats["iqr_ms"],
+        "qrs_error_mean_ms": qrs_stats["mean_ms"],
+        "qrs_error_median_ms": qrs_stats["median_ms"],
+        "qrs_error_std_ms": qrs_stats["std_ms"],
+        "qrs_error_iqr_ms": qrs_stats["iqr_ms"],
+        "qt_error_mean_ms": qt_stats["mean_ms"],
+        "qt_error_median_ms": qt_stats["median_ms"],
+        "qt_error_std_ms": qt_stats["std_ms"],
+        "qt_error_iqr_ms": qt_stats["iqr_ms"],
+        "qtc_error_mean_ms": qtc_stats["mean_ms"],
+        "qtc_error_median_ms": qtc_stats["median_ms"],
+        "qtc_error_std_ms": qtc_stats["std_ms"],
+        "qtc_error_iqr_ms": qtc_stats["iqr_ms"],
+        "beat_coverage_ratio": _nanmean_list(beat_coverage_ratios),
+        "morphology_beat_coverage_ratio": _nanmean_list(beat_coverage_ratios),
         "morphology_total_records": float(total_records),
         "morphology_success_records": float(success_records),
         "morphology_failed_records": float(failed_records),
