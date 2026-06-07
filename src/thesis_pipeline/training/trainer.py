@@ -10,6 +10,7 @@ import torch
 from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch
 from thesis_pipeline.training.autocast_utils import build_grad_scaler
 from thesis_pipeline.training.device import resolve_device, resolve_dtype
+from thesis_pipeline.utils.epoch_logger import print_epoch_summary
 
 
 @dataclass
@@ -89,6 +90,7 @@ class Stage2ToStage7Trainer:
             "loss_total": state.stage7_loss_system["loss_total"],
             "clean_tensor": state.clean_ecg_normalized,
             "clean_raw_tensor": state.clean_ecg_tensor,
+            "corrupted_tensor": state.stage3_preprocessed_tensor,
             "reconstructed_tensor": state.reconstruction_outputs["reconstructed_tensor"],
         }
         out.update(state.stage7_loss_system)
@@ -114,3 +116,7 @@ class Stage2ToStage7Trainer:
             *self.runtime_graph.encoder.parameters(),
             *self.runtime_graph.stage4_model.parameters(),
         ]
+
+    def log_epoch_summary(self, *, epoch: int, total_epochs: int, metrics: dict[str, Any], duration_sec: float) -> None:
+        """Print structured epoch-level training summary."""
+        print_epoch_summary(epoch=epoch, total_epochs=total_epochs, metrics=metrics, duration_sec=duration_sec)

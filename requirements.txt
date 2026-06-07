@@ -4,6 +4,8 @@ pandas
 PyYAML
 # wfdb is needed to read PTB-XL .hea/.dat signals
 wfdb
+neurokit2
+scipy
 
 # Validation/visualization utilities for the corruption engine
 matplotlib

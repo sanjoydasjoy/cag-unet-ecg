@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable
 
 import torch
 
+from thesis_pipeline.evaluation.metric_registry import (
+    EVALUATION_DERIVED_RATE_KEYS,
+    EVALUATION_SUM_METRIC_KEYS,
+    MetricRegistryConfig,
+    compute_training_metrics,
+    compute_validation_metrics,
+)
+from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
+
 from .autocast_utils import autocast_context
-from .metrics import compute_batch_metrics
 from .progress_log import log_live
 
 
@@ -15,6 +24,12 @@ class LoopConfig:
     grad_clip_norm: float
     amp_enabled: bool
     amp_dtype: torch.dtype
+    fs_hz: float = 500.0
+    lead_index: int = 1
+    peak_match_tolerance_ms: float = DEFAULT_PEAK_MATCH_TOLERANCE_MS
+    include_validation_advanced_metrics: bool = True
+    verbose_steps: bool = False
+    log_every_n_steps: int = 25
     contract_checks: bool = True
     skip_non_finite_batches: bool = True
 
@@ -33,7 +48,8 @@ def train_one_epoch(
     if show_progress and epoch_label:
         log_live(f"[train] {epoch_label} started ({total_steps or '?'} steps)")
     loss_total = 0.0
-    metrics_accum: dict[str, float] = {"mse": 0.0, "rmse": 0.0, "corr": 0.0, "pcc": 0.0, "prd": 0.0}
+    metric_keys = ("pcc", "corr", "rmse", "prd", "mae", "snr", "snr_imp")
+    metrics_accum: dict[str, float] = {k: 0.0 for k in metric_keys}
     if total_steps is None and hasattr(batches, "__len__"):
         total_steps = int(len(batches))  # type: ignore[arg-type]
 
@@ -83,11 +99,15 @@ def train_one_epoch(
         trainer.optimizer_step()
 
         loss_total += float(loss.detach().cpu())
-        m = compute_batch_metrics(outputs["clean_tensor"], outputs["reconstructed_tensor"])
+        m = compute_training_metrics(
+            clean=outputs["clean_tensor"],
+            reconstructed=outputs["reconstructed_tensor"],
+            corrupted=outputs.get("corrupted_tensor"),
+        )
         for k in metrics_accum:
             metrics_accum[k] += m[k]
         n_seen += 1
-        if show_progress:
+        if show_progress and loop_cfg.verbose_steps and (step_idx % max(1, int(loop_cfg.log_every_n_steps)) == 0):
             lr = float(trainer.optimizer.param_groups[0]["lr"])
             loss_val = float(loss.detach().cpu())
             if trainer.device.type == "cuda":
@@ -117,7 +137,14 @@ def evaluate_one_epoch(
     trainer.model.eval()
     trainer.runtime_graph.encoder.eval()
     loss_total = 0.0
-    metrics_accum: dict[str, float] = {"mse": 0.0, "rmse": 0.0, "corr": 0.0, "pcc": 0.0, "prd": 0.0}
+    registry_cfg = MetricRegistryConfig(
+        fs_hz=float(loop_cfg.fs_hz),
+        lead_index=int(loop_cfg.lead_index),
+        peak_match_tolerance_ms=float(loop_cfg.peak_match_tolerance_ms),
+        include_validation_advanced_metrics=bool(loop_cfg.include_validation_advanced_metrics),
+    )
+    metrics_accum: dict[str, float] = {}
+    metrics_counts: dict[str, int] = {}
     if total_steps is None and hasattr(batches, "__len__"):
         total_steps = int(len(batches))  # type: ignore[arg-type]
     if show_progress and epoch_label:
@@ -147,17 +174,52 @@ def evaluate_one_epoch(
                 continue
             raise ValueError("Validation contract violation: loss_total is non-finite.")
         loss_total += float(loss.detach().cpu())
-        m = compute_batch_metrics(outputs["clean_tensor"], outputs["reconstructed_tensor"])
-        for k in metrics_accum:
-            metrics_accum[k] += m[k]
+        m = compute_validation_metrics(
+            clean=outputs["clean_tensor"],
+            reconstructed=outputs["reconstructed_tensor"],
+            corrupted=outputs.get("corrupted_tensor"),
+            config=registry_cfg,
+        )
+        for k, v in m.items():
+            if not isinstance(v, (float, int)):
+                continue
+            fv = float(v)
+            if k in EVALUATION_SUM_METRIC_KEYS:
+                if math.isfinite(fv):
+                    metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
+                continue
+            if k in EVALUATION_DERIVED_RATE_KEYS:
+                continue
+            if not math.isfinite(fv):
+                continue
+            metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
+            metrics_counts[k] = metrics_counts.get(k, 0) + 1
         n_seen += 1
-        if show_progress:
+        if show_progress and loop_cfg.verbose_steps and (step_idx % max(1, int(loop_cfg.log_every_n_steps)) == 0):
             step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
             prefix = f"{epoch_label} " if epoch_label else ""
             loss_val = float(loss.detach().cpu())
-            log_live(f"{prefix}Val step {step_label} | loss={loss_val:.4f}")
+            morph_rate = m.get("morphology_success_rate")
+            fid_rate = m.get("fiducial_success_rate")
+            freq_rate = m.get("frequency_success_rate")
+            beat_cov = m.get("beat_coverage_ratio")
+            morph_msg = f" | morph_ok={float(morph_rate):.2f}" if isinstance(morph_rate, (float, int)) and math.isfinite(float(morph_rate)) else ""
+            fid_msg = f" | fid_ok={float(fid_rate):.2f}" if isinstance(fid_rate, (float, int)) and math.isfinite(float(fid_rate)) else ""
+            freq_msg = f" | freq_ok={float(freq_rate):.2f}" if isinstance(freq_rate, (float, int)) and math.isfinite(float(freq_rate)) else ""
+            beat_msg = f" | beat_cov={float(beat_cov):.2f}" if isinstance(beat_cov, (float, int)) and math.isfinite(float(beat_cov)) else ""
+            log_live(f"{prefix}Val step {step_label} | loss={loss_val:.4f}{morph_msg}{fid_msg}{freq_msg}{beat_msg}")
 
     if n_seen == 0:
         raise RuntimeError("All validation batches were skipped due to instability.")
-    n = max(1, n_seen)
-    return {"loss_total": loss_total / n, "skipped_batches": float(n_skipped), **{k: v / n for k, v in metrics_accum.items()}}
+    averaged: dict[str, float] = {}
+    for k, total in metrics_accum.items():
+        if k in EVALUATION_SUM_METRIC_KEYS:
+            averaged[k] = total
+            continue
+        count = metrics_counts.get(k, 0)
+        averaged[k] = total / max(1, count)
+    for rate_key, (num_key, den_key) in EVALUATION_DERIVED_RATE_KEYS.items():
+        denom = averaged.get(den_key, 0.0)
+        numer = averaged.get(num_key, 0.0)
+        averaged[rate_key] = float(numer / denom) if denom > 0 else float("nan")
+    return {"loss_total": loss_total / max(1, n_seen), "skipped_batches": float(n_skipped), **averaged}

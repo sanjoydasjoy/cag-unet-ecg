@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from thesis_pipeline.training.checkpointing import load_checkpoint
 from thesis_pipeline.training.device import apply_determinism, resolve_device
 from thesis_pipeline.training.loops import LoopConfig, evaluate_one_epoch
 from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata
+from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
 
 
 def _read_checkpoint_meta(path: Path, *, map_location: str | torch.device) -> tuple[str | None, int | None]:
@@ -50,6 +53,13 @@ def main() -> None:
         help="Eval-only: disable u, FiLM, and Stage-6 scaling together.",
     )
     ap.add_argument("--metrics-output", type=str, required=True, help="JSON path for aggregated metrics")
+    ap.add_argument("--eval-lead-index", type=int, default=1, help="0-based PTB-XL lead index for advanced eval metrics")
+    ap.add_argument(
+        "--peak-match-tolerance-ms",
+        type=float,
+        default=DEFAULT_PEAK_MATCH_TOLERANCE_MS,
+        help="R-peak matching tolerance for morphology/fiducial evaluation (ms)",
+    )
     args = ap.parse_args()
 
     ablate_u = bool(args.ablate_u_zero or args.ablate_all)
@@ -127,7 +137,16 @@ def main() -> None:
     if not batches:
         raise SystemExit("No valid evaluation batches (check fs and PTB-XL paths).")
 
-    loop_cfg = LoopConfig(grad_clip_norm=0.0, amp_enabled=False, amp_dtype=torch.float16, contract_checks=True)
+    loop_cfg = LoopConfig(
+        grad_clip_norm=0.0,
+        amp_enabled=False,
+        amp_dtype=torch.float16,
+        fs_hz=float(args.fs),
+        lead_index=int(args.eval_lead_index),
+        peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+        include_validation_advanced_metrics=True,
+        contract_checks=True,
+    )
     metrics = evaluate_one_epoch(trainer=trainer, batches=batches, loop_cfg=loop_cfg)
 
     out: dict[str, Any] = {
@@ -152,16 +171,29 @@ def main() -> None:
             "stage6_scaling_off": ablate_s6,
             "all_off": bool(args.ablate_all),
         },
-        "test_loss_total": float(metrics["loss_total"]),
-        "test_rmse": float(metrics["rmse"]),
-        "test_mse": float(metrics["mse"]),
-        "test_corr": float(metrics["corr"]),
-        "test_pcc": float(metrics["pcc"]),
-        "test_prd": float(metrics["prd"]),
     }
+    out.update({k: float(v) for k, v in metrics.items() if isinstance(v, (float, int))})
+    out.update(
+        evaluation_metadata(
+            MetricRegistryConfig(
+                fs_hz=float(args.fs),
+                lead_index=int(args.eval_lead_index),
+                peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+            )
+        )
+    )
+    if "rmse" in out:
+        out["mse"] = float(out["rmse"]) ** 2
 
     metrics_path = Path(args.metrics_output)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path = metrics_path.with_suffix(".csv")
+    with csv_path.open("w", newline="", encoding="utf-8") as fcsv:
+        writer = csv.DictWriter(fcsv, fieldnames=list(out.keys()))
+        writer.writeheader()
+        writer.writerow(out)
+
+    out["metrics_csv"] = str(csv_path.resolve())
     metrics_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps(out, indent=2))
 

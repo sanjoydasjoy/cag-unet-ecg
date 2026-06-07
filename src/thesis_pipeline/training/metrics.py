@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import torch
 
+from thesis_pipeline.evaluation.signal_metrics import compute_signal_metrics
+
 
 def _corrcoef_1d(x: torch.Tensor, y: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
     x_centered = x - x.mean()
@@ -15,17 +17,21 @@ def differentiable_batch_pcc(clean: torch.Tensor, recon: torch.Tensor) -> torch.
     return _corrcoef_1d(clean.reshape(-1), recon.reshape(-1))
 
 
-def compute_batch_metrics(clean: torch.Tensor, recon: torch.Tensor) -> dict[str, float]:
-    if clean.shape != recon.shape:
-        raise ValueError(f"clean/recon shape mismatch: {tuple(clean.shape)} vs {tuple(recon.shape)}")
+def compute_batch_metrics(
+    clean: torch.Tensor,
+    recon: torch.Tensor,
+    corrupted: torch.Tensor | None = None,
+) -> dict[str, float]:
+    """Backward-compatible wrapper around the evaluation signal metrics module."""
+    signal = compute_signal_metrics(clean=clean, reconstructed=recon, corrupted=corrupted)
     mse = torch.mean((clean - recon) ** 2)
-    rmse = torch.sqrt(mse + 1e-12)
-    corr = differentiable_batch_pcc(clean, recon)
-    prd = 100.0 * torch.linalg.norm(clean - recon) / (torch.linalg.norm(clean) + 1e-8)
     return {
         "mse": float(mse.detach().cpu()),
-        "rmse": float(rmse.detach().cpu()),
-        "corr": float(corr.detach().cpu()),
-        "pcc": float(corr.detach().cpu()),
-        "prd": float(prd.detach().cpu()),
+        "rmse": float(signal["rmse"]),
+        "corr": float(signal["corr"]),
+        "pcc": float(signal["pcc"]),
+        "prd": float(signal["prd"]),
+        "mae": float(signal["mae"]),
+        "snr": float(signal["snr"]),
+        "snr_imp": float(signal["snr_imp"]),
     }

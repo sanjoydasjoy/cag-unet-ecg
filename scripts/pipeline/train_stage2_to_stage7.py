@@ -26,6 +26,8 @@ from thesis_pipeline.training.device import apply_determinism, resolve_device
 from thesis_pipeline.training.loops import LoopConfig, evaluate_one_epoch, train_one_epoch
 from thesis_pipeline.training.progress_log import log_live
 from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata
+from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
 
 
 def _ensure_contract_state(state) -> None:
@@ -126,6 +128,15 @@ def main() -> None:
     ap.add_argument("--checkpoint-dir", type=str, default=None, help="If set, write best_model.pt and run_manifest.json here")
     ap.add_argument("--run-id", type=str, default=None, help="Optional run id override for logs/manifests")
     ap.add_argument("--metrics-json", type=str, default=None, help="Write final validation metrics JSON (BAFF)")
+    ap.add_argument("--verbose-steps", action="store_true", help="Enable sparse step-level logging")
+    ap.add_argument("--log-every-n-steps", type=int, default=25, help="Step log frequency when --verbose-steps is on")
+    ap.add_argument("--eval-lead-index", type=int, default=1, help="0-based PTB-XL lead index for advanced eval metrics")
+    ap.add_argument(
+        "--peak-match-tolerance-ms",
+        type=float,
+        default=DEFAULT_PEAK_MATCH_TOLERANCE_MS,
+        help="R-peak matching tolerance for morphology/fiducial evaluation (ms)",
+    )
     args = ap.parse_args()
 
     base_seed = int(args.base_seed if args.seed is None else args.seed)
@@ -196,6 +207,12 @@ def main() -> None:
         grad_clip_norm=float(args.grad_clip_norm),
         amp_enabled=bool(args.amp),
         amp_dtype=torch.float16,
+        fs_hz=float(args.fs),
+        lead_index=int(args.eval_lead_index),
+        peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+        include_validation_advanced_metrics=True,
+        verbose_steps=bool(args.verbose_steps),
+        log_every_n_steps=int(args.log_every_n_steps),
         contract_checks=True,
     )
 
@@ -235,7 +252,8 @@ def main() -> None:
         for epoch in range(int(args.epochs)):
             epoch_t0 = time.perf_counter()
             epoch_label = f"Epoch {epoch + 1}/{int(args.epochs)}"
-            log_live(f"\n=== {epoch_label} ===")
+            if bool(args.verbose_steps):
+                log_live(f"\n=== {epoch_label} ===")
             if full_dataset_mode:
                 if train_dataset is None or val_dataset is None:
                     raise RuntimeError("Full dataset mode misconfigured: datasets not initialized.")
@@ -317,7 +335,7 @@ def main() -> None:
                 trainer=trainer,
                 batches=train_batches,
                 loop_cfg=loop_cfg,
-                show_progress=True,
+                show_progress=bool(args.verbose_steps),
                 total_steps=n_train_steps,
                 epoch_label=epoch_label,
             )
@@ -325,7 +343,7 @@ def main() -> None:
                 trainer=trainer,
                 batches=val_batches,
                 loop_cfg=loop_cfg,
-                show_progress=True,
+                show_progress=bool(args.verbose_steps),
                 total_steps=n_val_steps,
                 epoch_label=epoch_label,
             )
@@ -346,6 +364,40 @@ def main() -> None:
                     "val_pcc": float(val_metrics["pcc"]),
                     "train_prd": float(train_metrics["prd"]),
                     "val_prd": float(val_metrics["prd"]),
+                    "train_mae": float(train_metrics["mae"]),
+                    "val_mae": float(val_metrics["mae"]),
+                    "train_snr": float(train_metrics["snr"]),
+                    "val_snr": float(val_metrics["snr"]),
+                    "train_snr_imp": float(train_metrics["snr_imp"]),
+                    "val_snr_imp": float(val_metrics["snr_imp"]),
+                    "val_pr_error_ms": float(val_metrics.get("pr_error_ms", float("nan"))),
+                    "val_qrs_error_ms": float(val_metrics.get("qrs_error_ms", float("nan"))),
+                    "val_qt_error_ms": float(val_metrics.get("qt_error_ms", float("nan"))),
+                    "val_qtc_error_ms": float(val_metrics.get("qtc_error_ms", float("nan"))),
+                    "val_r_peak_timing_error_ms": float(val_metrics.get("r_peak_timing_error_ms", float("nan"))),
+                    "val_r_peak_amplitude_error": float(val_metrics.get("r_peak_amplitude_error", float("nan"))),
+                    "val_fiducial_pcc": float(val_metrics.get("fiducial_pcc", float("nan"))),
+                    "val_psd_similarity": float(val_metrics.get("psd_similarity", float("nan"))),
+                    "val_spectral_distance": float(val_metrics.get("spectral_distance", float("nan"))),
+                    "val_beat_coverage_ratio": float(val_metrics.get("beat_coverage_ratio", float("nan"))),
+                    "val_morphology_beat_coverage_ratio": float(
+                        val_metrics.get("morphology_beat_coverage_ratio", float("nan"))
+                    ),
+                    "val_fiducial_beat_coverage_ratio": float(
+                        val_metrics.get("fiducial_beat_coverage_ratio", float("nan"))
+                    ),
+                    "val_morphology_total_records": float(val_metrics.get("morphology_total_records", float("nan"))),
+                    "val_morphology_success_records": float(val_metrics.get("morphology_success_records", float("nan"))),
+                    "val_morphology_failed_records": float(val_metrics.get("morphology_failed_records", float("nan"))),
+                    "val_morphology_success_rate": float(val_metrics.get("morphology_success_rate", float("nan"))),
+                    "val_fiducial_total_records": float(val_metrics.get("fiducial_total_records", float("nan"))),
+                    "val_fiducial_success_records": float(val_metrics.get("fiducial_success_records", float("nan"))),
+                    "val_fiducial_failed_records": float(val_metrics.get("fiducial_failed_records", float("nan"))),
+                    "val_fiducial_success_rate": float(val_metrics.get("fiducial_success_rate", float("nan"))),
+                    "val_frequency_total_records": float(val_metrics.get("frequency_total_records", float("nan"))),
+                    "val_frequency_success_records": float(val_metrics.get("frequency_success_records", float("nan"))),
+                    "val_frequency_failed_records": float(val_metrics.get("frequency_failed_records", float("nan"))),
+                    "val_frequency_success_rate": float(val_metrics.get("frequency_success_rate", float("nan"))),
                     "train_skipped_batches": int(train_metrics.get("skipped_batches", 0.0)),
                     "val_skipped_batches": int(val_metrics.get("skipped_batches", 0.0)),
                     "lr": float(optimizer.param_groups[0]["lr"]),
@@ -355,15 +407,11 @@ def main() -> None:
                 f"epoch={epoch} train_loss={train_metrics['loss_total']:.6f} val_loss={val_metrics['loss_total']:.6f} "
                 f"train_rmse={train_metrics['rmse']:.6f} val_rmse={val_metrics['rmse']:.6f}\n"
             )
-            log_live(
-                f"=== {epoch_label} DONE ({epoch_dt:.1f}s) ===\n"
-                f"Train Loss: {train_metrics['loss_total']:.6f}\n"
-                f"Val Loss:   {val_metrics['loss_total']:.6f}\n"
-                f"RMSE:       {val_metrics['rmse']:.6f}\n"
-                f"PCC:        {val_metrics['pcc']:.6f}\n"
-                f"PRD:        {val_metrics['prd']:.6f}\n"
-                f"Skipped:    train={int(train_metrics.get('skipped_batches', 0.0))} "
-                f"val={int(val_metrics.get('skipped_batches', 0.0))}"
+            trainer.log_epoch_summary(
+                epoch=epoch + 1,
+                total_epochs=int(args.epochs),
+                metrics=epoch_rows[-1],
+                duration_sec=epoch_dt,
             )
 
             if args.model_variant == "m2":
@@ -530,6 +578,36 @@ def main() -> None:
                 "val_pcc",
                 "train_prd",
                 "val_prd",
+                "train_mae",
+                "val_mae",
+                "train_snr",
+                "val_snr",
+                "train_snr_imp",
+                "val_snr_imp",
+                "val_pr_error_ms",
+                "val_qrs_error_ms",
+                "val_qt_error_ms",
+                "val_qtc_error_ms",
+                "val_r_peak_timing_error_ms",
+                "val_r_peak_amplitude_error",
+                "val_fiducial_pcc",
+                "val_psd_similarity",
+                "val_spectral_distance",
+                "val_beat_coverage_ratio",
+                "val_morphology_beat_coverage_ratio",
+                "val_fiducial_beat_coverage_ratio",
+                "val_morphology_total_records",
+                "val_morphology_success_records",
+                "val_morphology_failed_records",
+                "val_morphology_success_rate",
+                "val_fiducial_total_records",
+                "val_fiducial_success_records",
+                "val_fiducial_failed_records",
+                "val_fiducial_success_rate",
+                "val_frequency_total_records",
+                "val_frequency_success_records",
+                "val_frequency_failed_records",
+                "val_frequency_success_rate",
                 "train_skipped_batches",
                 "val_skipped_batches",
                 "lr",
@@ -630,6 +708,37 @@ def main() -> None:
         "final_val_corr": float(final_val.get("val_corr", float("nan"))),
         "final_val_pcc": float(final_val.get("val_pcc", float("nan"))),
         "final_val_prd": float(final_val.get("val_prd", float("nan"))),
+        "final_val_mae": float(final_val.get("val_mae", float("nan"))),
+        "final_val_snr": float(final_val.get("val_snr", float("nan"))),
+        "final_val_snr_imp": float(final_val.get("val_snr_imp", float("nan"))),
+        "final_val_pr_error_ms": float(final_val.get("val_pr_error_ms", float("nan"))),
+        "final_val_qrs_error_ms": float(final_val.get("val_qrs_error_ms", float("nan"))),
+        "final_val_qt_error_ms": float(final_val.get("val_qt_error_ms", float("nan"))),
+        "final_val_qtc_error_ms": float(final_val.get("val_qtc_error_ms", float("nan"))),
+        "final_val_r_peak_timing_error_ms": float(final_val.get("val_r_peak_timing_error_ms", float("nan"))),
+        "final_val_r_peak_amplitude_error": float(final_val.get("val_r_peak_amplitude_error", float("nan"))),
+        "final_val_fiducial_pcc": float(final_val.get("val_fiducial_pcc", float("nan"))),
+        "final_val_psd_similarity": float(final_val.get("val_psd_similarity", float("nan"))),
+        "final_val_spectral_distance": float(final_val.get("val_spectral_distance", float("nan"))),
+        "final_val_beat_coverage_ratio": float(final_val.get("val_beat_coverage_ratio", float("nan"))),
+        "final_val_morphology_beat_coverage_ratio": float(
+            final_val.get("val_morphology_beat_coverage_ratio", float("nan"))
+        ),
+        "final_val_fiducial_beat_coverage_ratio": float(
+            final_val.get("val_fiducial_beat_coverage_ratio", float("nan"))
+        ),
+        "final_val_morphology_total_records": float(final_val.get("val_morphology_total_records", float("nan"))),
+        "final_val_morphology_success_records": float(final_val.get("val_morphology_success_records", float("nan"))),
+        "final_val_morphology_failed_records": float(final_val.get("val_morphology_failed_records", float("nan"))),
+        "final_val_morphology_success_rate": float(final_val.get("val_morphology_success_rate", float("nan"))),
+        "final_val_fiducial_total_records": float(final_val.get("val_fiducial_total_records", float("nan"))),
+        "final_val_fiducial_success_records": float(final_val.get("val_fiducial_success_records", float("nan"))),
+        "final_val_fiducial_failed_records": float(final_val.get("val_fiducial_failed_records", float("nan"))),
+        "final_val_fiducial_success_rate": float(final_val.get("val_fiducial_success_rate", float("nan"))),
+        "final_val_frequency_total_records": float(final_val.get("val_frequency_total_records", float("nan"))),
+        "final_val_frequency_success_records": float(final_val.get("val_frequency_success_records", float("nan"))),
+        "final_val_frequency_failed_records": float(final_val.get("val_frequency_failed_records", float("nan"))),
+        "final_val_frequency_success_rate": float(final_val.get("val_frequency_success_rate", float("nan"))),
         "final_val_loss_total": float(final_val.get("val_loss_total", float("nan"))),
         "model_variant": str(args.model_variant),
         "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
@@ -638,6 +747,15 @@ def main() -> None:
         "ablate_stage6_scaling_off": bool(args.ablate_stage6_scaling_off),
         "checkpoint": str((best_model_path or ckpt_path).resolve()),
     }
+    val_metrics_json.update(
+        evaluation_metadata(
+            MetricRegistryConfig(
+                fs_hz=float(args.fs),
+                lead_index=int(args.eval_lead_index),
+                peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+            )
+        )
+    )
     if args.metrics_json:
         Path(args.metrics_json).parent.mkdir(parents=True, exist_ok=True)
         Path(args.metrics_json).write_text(json.dumps(val_metrics_json, indent=2), encoding="utf-8")
