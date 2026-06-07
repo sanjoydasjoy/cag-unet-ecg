@@ -44,14 +44,17 @@ def _extract_beat_intervals_ms(
         return {}
 
     try:
-        _, rpeaks = nk.ecg_peaks(ecg_1d, sampling_rate=fs_hz)
-        _, waves = nk.ecg_delineate(ecg_1d, rpeaks=rpeaks, sampling_rate=fs_hz, method="dwt", show=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, rpeaks = nk.ecg_peaks(ecg_1d, sampling_rate=fs_hz)
+            _, waves = nk.ecg_delineate(ecg_1d, rpeaks=rpeaks, sampling_rate=fs_hz, method="dwt", show=False)
     except Exception:
         return {}
 
     p_onsets = np.asarray(waves.get("ECG_P_Onsets", []), dtype=np.float64)
     q_onsets = np.asarray(waves.get("ECG_Q_Onsets", []), dtype=np.float64)
     r_onsets = np.asarray(waves.get("ECG_R_Onsets", []), dtype=np.float64)
+    r_offsets = np.asarray(waves.get("ECG_R_Offsets", []), dtype=np.float64)
     s_offsets = np.asarray(waves.get("ECG_S_Offsets", []), dtype=np.float64)
     t_offsets = np.asarray(waves.get("ECG_T_Offsets", []), dtype=np.float64)
     r_locs = np.asarray(rpeaks.get("ECG_R_Peaks", []), dtype=np.float64)
@@ -62,19 +65,22 @@ def _extract_beat_intervals_ms(
         return {}
 
     expected = int(r_locs.size)
-    for name, arr in (
-        ("ECG_P_Onsets", p_onsets),
-        ("ECG_Q_Onsets", q_onsets),
-        ("ECG_R_Onsets", r_onsets),
-        ("ECG_S_Offsets", s_offsets),
-        ("ECG_T_Offsets", t_offsets),
-    ):
-        if arr.size != expected:
-            warnings.warn(
-                f"NeuroKit delineation length mismatch for {name}: got {arr.size}, expected {expected}",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+
+    def _align_wave_array(arr: np.ndarray) -> np.ndarray:
+        """Pad or truncate to R-peak count; preserve beat index, fill missing with NaN."""
+        out = np.full(expected, np.nan, dtype=np.float64)
+        if arr.size == 0:
+            return out
+        n = min(arr.size, expected)
+        out[:n] = arr[:n]
+        return out
+
+    p_onsets = _align_wave_array(p_onsets)
+    q_onsets = _align_wave_array(q_onsets)
+    r_onsets = _align_wave_array(r_onsets)
+    r_offsets = _align_wave_array(r_offsets)
+    s_offsets = _align_wave_array(s_offsets)
+    t_offsets = _align_wave_array(t_offsets)
 
     def _safe_value(arr: np.ndarray, idx: int) -> float:
         if idx < 0 or idx >= arr.size:
@@ -89,6 +95,7 @@ def _extract_beat_intervals_ms(
         p_on = _safe_value(p_onsets, beat_idx)
         q_on = _safe_value(q_onsets, beat_idx)
         r_on = _safe_value(r_onsets, beat_idx)
+        r_off = _safe_value(r_offsets, beat_idx)
         s_off = _safe_value(s_offsets, beat_idx)
         t_off = _safe_value(t_offsets, beat_idx)
 
@@ -96,12 +103,16 @@ def _extract_beat_intervals_ms(
             pr_samples = max(float(r_on - p_on), 0.0)
             intervals["pr_ms"] = (pr_samples / fs_hz) * 1000.0
 
-        if np.isfinite(q_on) and np.isfinite(s_off):
-            qrs_samples = max(float(s_off - q_on), 0.0)
+        # Prefer Q/S fiducials; NeuroKit DWT often omits them — fall back to R-onset/R-offset.
+        qrs_start = q_on if np.isfinite(q_on) else r_on
+        qrs_end = s_off if np.isfinite(s_off) else r_off
+        if np.isfinite(qrs_start) and np.isfinite(qrs_end):
+            qrs_samples = max(float(qrs_end - qrs_start), 0.0)
             intervals["qrs_ms"] = (qrs_samples / fs_hz) * 1000.0
 
-        if np.isfinite(q_on) and np.isfinite(t_off):
-            qt_samples = max(float(t_off - q_on), 0.0)
+        qt_start = q_on if np.isfinite(q_on) else r_on
+        if np.isfinite(qt_start) and np.isfinite(t_off):
+            qt_samples = max(float(t_off - qt_start), 0.0)
             intervals["qt_ms"] = (qt_samples / fs_hz) * 1000.0
 
             if beat_idx < len(rr_samples):
