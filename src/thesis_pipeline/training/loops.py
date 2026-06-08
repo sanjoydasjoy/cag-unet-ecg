@@ -28,6 +28,7 @@ class LoopConfig:
     lead_index: int = 1
     peak_match_tolerance_ms: float = DEFAULT_PEAK_MATCH_TOLERANCE_MS
     include_validation_advanced_metrics: bool = True
+    collect_morphology_diagnostics: bool = False
     verbose_steps: bool = False
     log_every_n_steps: int = 25
     contract_checks: bool = True
@@ -142,6 +143,7 @@ def evaluate_one_epoch(
         lead_index=int(loop_cfg.lead_index),
         peak_match_tolerance_ms=float(loop_cfg.peak_match_tolerance_ms),
         include_validation_advanced_metrics=bool(loop_cfg.include_validation_advanced_metrics),
+        collect_morphology_diagnostics=bool(loop_cfg.collect_morphology_diagnostics),
     )
     metrics_accum: dict[str, float] = {}
     metrics_counts: dict[str, int] = {}

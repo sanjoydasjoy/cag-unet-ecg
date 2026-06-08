@@ -9,6 +9,7 @@ import torch
 from .fiducial_metrics import compute_fiducial_metrics
 from .frequency_metrics import compute_frequency_metrics
 from .lead_mapping import DEFAULT_EVAL_LEAD_INDEX, lead_name_for_index
+from .morphology_diagnostics import MORPH_DIAG_COUNTER_KEYS
 from .morphology_metrics import compute_morphology_metrics
 from .peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
 from .signal_metrics import compute_signal_metrics
@@ -43,6 +44,9 @@ EVALUATION_SUM_METRIC_KEYS: frozenset[str] = frozenset(
         "frequency_total_records_corrupted",
         "frequency_success_records_corrupted",
         "frequency_failed_records_corrupted",
+        *MORPH_DIAG_COUNTER_KEYS,
+        *[f"{key}_m2" for key in MORPH_DIAG_COUNTER_KEYS],
+        *[f"{key}_corrupted" for key in MORPH_DIAG_COUNTER_KEYS],
     }
 )
 
@@ -72,6 +76,7 @@ class MetricRegistryConfig:
     lead_index: int = DEFAULT_EVAL_LEAD_INDEX
     peak_match_tolerance_ms: float = DEFAULT_PEAK_MATCH_TOLERANCE_MS
     include_validation_advanced_metrics: bool = True
+    collect_morphology_diagnostics: bool = False
 
 
 def _nanmean(values: list[float]) -> float:
@@ -93,6 +98,7 @@ def _compute_advanced_metrics(
         fs_hz=float(config.fs_hz),
         lead_index=int(config.lead_index),
         peak_match_tolerance_ms=float(config.peak_match_tolerance_ms),
+        collect_diagnostics=bool(config.collect_morphology_diagnostics),
     )
     fid = compute_fiducial_metrics(
         clean=clean,
@@ -126,6 +132,8 @@ def _to_triplet_metrics(
     if corrupted_metrics is not None:
         keys.update(corrupted_metrics.keys())
     for key in keys:
+        if key.startswith("morph_diag_"):
+            continue
         m2_v = float(m2_metrics.get(key, float("nan")))
         corr_v = float(corrupted_metrics.get(key, float("nan"))) if corrupted_metrics is not None else float("nan")
         delta = (m2_v - corr_v) if (math.isfinite(m2_v) and math.isfinite(corr_v)) else float("nan")

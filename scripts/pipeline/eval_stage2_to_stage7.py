@@ -19,6 +19,7 @@ from thesis_pipeline.training.device import apply_determinism, resolve_device
 from thesis_pipeline.training.loops import LoopConfig, evaluate_one_epoch
 from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
 from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata
+from thesis_pipeline.evaluation.morphology_diagnostics import print_morphology_diagnostics_summary
 from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
 
 
@@ -145,6 +146,7 @@ def main() -> None:
         lead_index=int(args.eval_lead_index),
         peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
         include_validation_advanced_metrics=True,
+        collect_morphology_diagnostics=True,
         contract_checks=True,
     )
     metrics = evaluate_one_epoch(trainer=trainer, batches=batches, loop_cfg=loop_cfg)
@@ -195,6 +197,7 @@ def main() -> None:
 
     out["metrics_csv"] = str(csv_path.resolve())
     metrics_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    print_morphology_diagnostics_summary(out)
     print(json.dumps(out, indent=2))
 
 

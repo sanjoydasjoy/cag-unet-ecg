@@ -10,6 +10,7 @@ except Exception:  # pragma: no cover - optional dependency
     nk = None  # type: ignore[assignment]
 
 from .lead_mapping import DEFAULT_EVAL_LEAD_INDEX
+from .morphology_diagnostics import empty_morphology_diagnostics, morphology_diagnostics_to_floats
 from .peak_utils import (
     DEFAULT_PEAK_MATCH_TOLERANCE_MS,
     detect_r_peaks,
@@ -28,6 +29,7 @@ def _to_numpy(x: torch.Tensor | np.ndarray) -> np.ndarray:
 def _extract_beat_intervals_ms(
     ecg_1d: np.ndarray,
     fs_hz: float,
+    diag_accum: dict[str, int] | None = None,
 ) -> dict[int, dict[str, float]]:
     """
     Delineate ECG beats and return interval values keyed by R-peak sample index.
@@ -90,6 +92,9 @@ def _extract_beat_intervals_ms(
     beat_map: dict[int, dict[str, float]] = {}
     rr_samples = np.diff(r_locs) if r_locs.size > 1 else np.array([], dtype=np.float64)
 
+    if diag_accum is not None:
+        diag_accum["morph_diag_total_detected_r_peaks"] += int(r_locs.size)
+
     for beat_idx, r_peak in enumerate(r_locs):
         intervals: dict[str, float] = {}
         p_on = _safe_value(p_onsets, beat_idx)
@@ -98,6 +103,18 @@ def _extract_beat_intervals_ms(
         r_off = _safe_value(r_offsets, beat_idx)
         s_off = _safe_value(s_offsets, beat_idx)
         t_off = _safe_value(t_offsets, beat_idx)
+
+        if diag_accum is not None:
+            if not np.isfinite(p_on):
+                diag_accum["morph_diag_beats_missing_p_onset"] += 1
+            if not np.isfinite(q_on):
+                diag_accum["morph_diag_beats_missing_q_onset"] += 1
+            if not np.isfinite(r_on):
+                diag_accum["morph_diag_beats_missing_r_onset"] += 1
+            if not np.isfinite(s_off):
+                diag_accum["morph_diag_beats_missing_s_offset"] += 1
+            if not np.isfinite(t_off):
+                diag_accum["morph_diag_beats_missing_t_offset"] += 1
 
         if np.isfinite(p_on) and np.isfinite(r_on):
             pr_samples = max(float(r_on - p_on), 0.0)
@@ -124,6 +141,32 @@ def _extract_beat_intervals_ms(
             beat_map[int(r_peak)] = intervals
 
     return beat_map
+
+
+def _accumulate_matched_interval_diagnostics(
+    clean_intervals: dict[int, dict[str, float]],
+    recon_intervals: dict[int, dict[str, float]],
+    matched_pairs: list[tuple[int, int]],
+    diag_accum: dict[str, int],
+) -> None:
+    """Count matched-beat interval availability without changing metric error lists."""
+    interval_specs = (
+        ("pr_ms", "morph_diag_beats_with_valid_pr", "morph_diag_beats_skipped_for_pr"),
+        ("qrs_ms", "morph_diag_beats_with_valid_qrs", "morph_diag_beats_skipped_for_qrs"),
+        ("qt_ms", "morph_diag_beats_with_valid_qt", "morph_diag_beats_skipped_for_qt"),
+        ("qtc_ms", "morph_diag_beats_with_valid_qtc", "morph_diag_beats_skipped_for_qtc"),
+    )
+    for clean_r_peak, recon_r_peak in matched_pairs:
+        clean_beat = clean_intervals.get(clean_r_peak)
+        recon_beat = recon_intervals.get(recon_r_peak)
+        for interval_key, valid_key, skipped_key in interval_specs:
+            if clean_beat is None or recon_beat is None:
+                diag_accum[skipped_key] += 1
+                continue
+            if interval_key not in clean_beat or interval_key not in recon_beat:
+                diag_accum[skipped_key] += 1
+                continue
+            diag_accum[valid_key] += 1
 
 
 def _matched_interval_errors_ms(
@@ -184,6 +227,7 @@ def compute_morphology_metrics(
     fs_hz: float,
     lead_index: int = DEFAULT_EVAL_LEAD_INDEX,
     peak_match_tolerance_ms: float = DEFAULT_PEAK_MATCH_TOLERANCE_MS,
+    collect_diagnostics: bool = False,
 ) -> dict[str, float]:
     """
     Compute morphology interval preservation errors using R-peak-matched beats.
@@ -242,6 +286,7 @@ def compute_morphology_metrics(
     beat_coverage_ratios: list[float] = []
     total_records = int(clean_np.shape[0])
     success_records = 0
+    diagnostics = empty_morphology_diagnostics() if collect_diagnostics else None
 
     for batch_idx in range(total_records):
         clean_lead = pick_lead(clean_np[batch_idx], lead_index=lead_index)
@@ -259,8 +304,19 @@ def compute_morphology_metrics(
         else:
             beat_coverage_ratios.append(float("nan"))
 
-        clean_intervals = _extract_beat_intervals_ms(clean_lead, fs_hz=fs_hz)
-        recon_intervals = _extract_beat_intervals_ms(recon_lead, fs_hz=fs_hz)
+        if diagnostics is not None:
+            diagnostics["morph_diag_matched_r_peak_pairs"] += int(len(matched_pairs))
+
+        clean_intervals = _extract_beat_intervals_ms(clean_lead, fs_hz=fs_hz, diag_accum=diagnostics)
+        recon_intervals = _extract_beat_intervals_ms(recon_lead, fs_hz=fs_hz, diag_accum=diagnostics)
+
+        if diagnostics is not None:
+            _accumulate_matched_interval_diagnostics(
+                clean_intervals,
+                recon_intervals,
+                matched_pairs,
+                diagnostics,
+            )
 
         pr_errs = _matched_interval_errors_ms(clean_intervals, recon_intervals, matched_pairs, "pr_ms")
         qrs_errs = _matched_interval_errors_ms(clean_intervals, recon_intervals, matched_pairs, "qrs_ms")
@@ -282,7 +338,7 @@ def compute_morphology_metrics(
     qt_stats = _distribution_stats_ms(qt_errors)
     qtc_stats = _distribution_stats_ms(qtc_errors)
 
-    return {
+    out: dict[str, float] = {
         # Primary morphology reporting uses robust median statistics.
         "pr_error_ms": pr_stats["median_ms"],
         "qrs_error_ms": qrs_stats["median_ms"],
@@ -312,3 +368,6 @@ def compute_morphology_metrics(
         "morphology_failed_records": float(failed_records),
         "morphology_success_rate": success_rate,
     }
+    if diagnostics is not None:
+        out.update(morphology_diagnostics_to_floats(diagnostics))
+    return out
