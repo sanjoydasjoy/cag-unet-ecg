@@ -10,13 +10,21 @@ from typing import Any
 
 import torch
 
+from sota_baselines.factory import BASELINE_MODEL_TYPES, build_baseline
 from thesis_pipeline.config import load_config
 from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, split_by_official_folds
 from thesis_pipeline.experiment.baff_batching import sample_batches
-from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead
+from thesis_pipeline.pipeline.runtime_graph import (
+    FailureAwarePhysioPipelineTorch,
+    MultiTaskReconstructionHead,
+)
 from thesis_pipeline.training.checkpointing import load_checkpoint
 from thesis_pipeline.training.device import apply_determinism, resolve_device
-from thesis_pipeline.training.loops import LoopConfig, evaluate_one_epoch
+from thesis_pipeline.training.loops import (
+    LoopConfig,
+    evaluate_baseline_one_epoch,
+    evaluate_one_epoch,
+)
 from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
 from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata
 from thesis_pipeline.evaluation.morphology_diagnostics import print_morphology_diagnostics_summary
@@ -28,9 +36,137 @@ def _read_checkpoint_meta(path: Path, *, map_location: str | torch.device) -> tu
     return payload.get("model_variant"), payload.get("encoder_input_channels")
 
 
+def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device: Any, base_seed: int) -> None:
+    """Evaluate a SOTA baseline on the same corruption arm + metric registry."""
+    model_type = str(args.model_type)
+    denoiser = build_baseline(
+        model_type,
+        device=str(device),
+        fs_hz=float(args.fs),
+        weights_path=args.baseline_weights,
+        vendor_dir=args.baseline_vendor_dir,
+        noise_type=int(args.baseline_noise_type),
+        n_shots=int(args.baseline_n_shots),
+        native_fs_hz=args.baseline_native_fs,
+        deviation_note=args.baseline_deviation_note,
+    )
+
+    runtime_graph = FailureAwarePhysioPipelineTorch(
+        fs_hz=float(args.fs),
+        noise_pools_dir=paths.noise_pools_dir,
+        device=device,
+        model_variant="m2",  # only Stage-2/Stage-3 are used; variant is irrelevant here
+    )
+
+    eval_mode = str(args.mode)
+    stage2_config = cfg.get("corruption", {}).get(eval_mode, None)
+    batches, seed_records = sample_batches(
+        eval_df,
+        split_name=str(args.split),
+        ptbxl_root=paths.ptbxl_root,
+        fs=int(args.fs),
+        batch_size=int(args.batch_size),
+        steps=int(args.eval_steps),
+        base_seed=base_seed,
+        epoch=0,
+        mode=eval_mode,
+        stage2_config=stage2_config,
+    )
+    if not batches:
+        raise SystemExit("No valid evaluation batches (check fs and PTB-XL paths).")
+
+    loop_cfg = LoopConfig(
+        grad_clip_norm=0.0,
+        amp_enabled=False,
+        amp_dtype=torch.float16,
+        fs_hz=float(args.fs),
+        lead_index=int(args.eval_lead_index),
+        peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+        include_validation_advanced_metrics=True,
+        collect_morphology_diagnostics=True,
+        contract_checks=True,
+    )
+    metrics = evaluate_baseline_one_epoch(
+        runtime_graph=runtime_graph,
+        denoiser=denoiser,
+        batches=batches,
+        loop_cfg=loop_cfg,
+        eval_mode=eval_mode,
+    )
+
+    train_arm = args.train_arm if args.train_arm is not None else "not_applicable"
+    out: dict[str, Any] = {
+        "protocol": "BAFF",
+        "model_type": model_type,
+        "model_family": denoiser.provenance.family,
+        "baseline_provenance": denoiser.provenance.as_dict(),
+        "train_arm": str(train_arm),
+        "eval_arm": eval_mode,
+        "domain_shift": "in_domain" if str(train_arm) == eval_mode else "cross_domain",
+        "split": str(args.split),
+        "checkpoint": None,
+        "base_seed": base_seed,
+        "eval_steps": int(args.eval_steps),
+        "batch_size": int(args.batch_size),
+        "n_batches": len(batches),
+        "n_seed_records": len(seed_records),
+        "model_variant": model_type,
+    }
+    out.update({k: float(v) for k, v in metrics.items() if isinstance(v, (float, int))})
+    out.update(
+        evaluation_metadata(
+            MetricRegistryConfig(
+                fs_hz=float(args.fs),
+                lead_index=int(args.eval_lead_index),
+                peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
+            )
+        )
+    )
+    if "rmse" in out:
+        out["mse"] = float(out["rmse"]) ** 2
+
+    metrics_path = Path(args.metrics_output)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path = metrics_path.with_suffix(".csv")
+    flat = {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool)) or v is None}
+    with csv_path.open("w", newline="", encoding="utf-8") as fcsv:
+        writer = csv.DictWriter(fcsv, fieldnames=list(flat.keys()))
+        writer.writeheader()
+        writer.writerow(flat)
+
+    out["metrics_csv"] = str(csv_path.resolve())
+    metrics_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    print_morphology_diagnostics_summary(out)
+    print(json.dumps(out, indent=2))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="BAFF evaluation: load checkpoint, eval on split with eval corruption arm")
-    ap.add_argument("--checkpoint", type=str, required=True)
+    ap.add_argument("--checkpoint", type=str, default=None, help="Required for m0/m1/m2; unused by SOTA baselines")
+    ap.add_argument(
+        "--model-type",
+        choices=["m0", "m1", "m2", *BASELINE_MODEL_TYPES],
+        default=None,
+        help="m0/m1/m2 evaluate a trained checkpoint; descod/cbam_dae/bandpass evaluate a SOTA baseline.",
+    )
+    ap.add_argument("--baseline-weights", type=str, default=None, help="Override checkpoint for descod (defaults to shipped)")
+    ap.add_argument("--baseline-vendor-dir", type=str, default=None, help="Vendored official repo dir for DL baselines")
+    ap.add_argument("--baseline-noise-type", type=int, default=1, choices=[1, 2], help="DeScoD shipped checkpoint (BW split)")
+    ap.add_argument("--baseline-n-shots", type=int, default=1, help="DeScoD diffusion ensemble averaging (1/3/5/10)")
+    ap.add_argument(
+        "--baseline-native-fs",
+        type=float,
+        default=None,
+        help="DeScoD native rate for the segment adapter. Default 250 (shipped QTDB weights); "
+        "use 500 for weights retrained on Stage-2 corruption.",
+    )
+    ap.add_argument(
+        "--baseline-deviation-note",
+        type=str,
+        default=None,
+        help="Provenance label for this run, e.g. 'pretrained QTDB weights (domain shift)' or "
+        "'retrained on Stage-2 corruption'. Recorded in metrics JSON for traceability.",
+    )
     ap.add_argument("--mode", choices=["baseline", "latent"], required=True, help="Eval corruption arm (domain)")
     ap.add_argument("--train-arm", choices=["baseline", "latent"], default=None, help="Train arm (metadata only)")
     ap.add_argument("--split", choices=["val", "test"], default="test")
@@ -78,8 +214,17 @@ def main() -> None:
         raise SystemExit(f"Split '{args.split}' is empty")
 
     device = resolve_device(args.device)
+
+    model_type = str(args.model_type) if args.model_type else None
+    if model_type in BASELINE_MODEL_TYPES:
+        _run_baseline_eval(args=args, cfg=cfg, paths=paths, eval_df=eval_df, device=device, base_seed=base_seed)
+        return
+
+    if args.checkpoint is None:
+        raise SystemExit("--checkpoint is required for m0/m1/m2 evaluation.")
     ckpt_meta_variant, ckpt_meta_in_ch = _read_checkpoint_meta(Path(args.checkpoint), map_location=device)
-    model_variant = str(args.model_variant) if args.model_variant is not None else str(ckpt_meta_variant or "m2")
+    requested_variant = args.model_variant if args.model_variant is not None else model_type
+    model_variant = str(requested_variant) if requested_variant is not None else str(ckpt_meta_variant or "m2")
     expected_in_ch = 24 if model_variant == "m1" else 12
     if ckpt_meta_variant is not None and ckpt_meta_variant != model_variant:
         raise SystemExit(

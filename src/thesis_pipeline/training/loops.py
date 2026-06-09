@@ -125,6 +125,110 @@ def train_one_epoch(
     return {"loss_total": loss_total / n, "skipped_batches": float(n_skipped), **{k: v / n for k, v in metrics_accum.items()}}
 
 
+def _accumulate_validation_metrics(
+    m: dict[str, Any],
+    metrics_accum: dict[str, float],
+    metrics_counts: dict[str, int],
+) -> None:
+    """Fold one batch's validation metrics into running accumulators.
+
+    Shared by the M-model and baseline evaluation loops so both aggregate
+    identically (sum-keys summed, rate-keys derived later, others averaged).
+    """
+    for k, v in m.items():
+        if not isinstance(v, (float, int)):
+            continue
+        fv = float(v)
+        if k in EVALUATION_SUM_METRIC_KEYS:
+            if math.isfinite(fv):
+                metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
+            continue
+        if k in EVALUATION_DERIVED_RATE_KEYS:
+            continue
+        if not math.isfinite(fv):
+            continue
+        metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
+        metrics_counts[k] = metrics_counts.get(k, 0) + 1
+
+
+def _finalize_validation_metrics(
+    metrics_accum: dict[str, float],
+    metrics_counts: dict[str, int],
+) -> dict[str, float]:
+    averaged: dict[str, float] = {}
+    for k, total in metrics_accum.items():
+        if k in EVALUATION_SUM_METRIC_KEYS:
+            averaged[k] = total
+            continue
+        count = metrics_counts.get(k, 0)
+        averaged[k] = total / max(1, count)
+    for rate_key, (num_key, den_key) in EVALUATION_DERIVED_RATE_KEYS.items():
+        denom = averaged.get(den_key, 0.0)
+        numer = averaged.get(num_key, 0.0)
+        averaged[rate_key] = float(numer / denom) if denom > 0 else float("nan")
+    return averaged
+
+
+@torch.no_grad()
+def evaluate_baseline_one_epoch(
+    runtime_graph: Any,
+    denoiser: Any,
+    batches: Iterable[dict[str, Any]],
+    loop_cfg: LoopConfig,
+    *,
+    eval_mode: str,
+) -> dict[str, float]:
+    """Evaluate a SOTA baseline denoiser on the SAME corruption + metric path.
+
+    This does NOT touch the M0/M1/M2 encoder/Stage-4/Stage-6 models. For each
+    batch it reuses the pipeline's Stage-2/Stage-3 to produce the identical
+    anchored-normalized corrupted input and clean target, runs
+    ``denoiser(stage3)``, and scores it with the same metric registry used for
+    the M-models. This guarantees an apples-to-apples comparison.
+    """
+    registry_cfg = MetricRegistryConfig(
+        fs_hz=float(loop_cfg.fs_hz),
+        lead_index=int(loop_cfg.lead_index),
+        peak_match_tolerance_ms=float(loop_cfg.peak_match_tolerance_ms),
+        include_validation_advanced_metrics=bool(loop_cfg.include_validation_advanced_metrics),
+        collect_morphology_diagnostics=bool(loop_cfg.collect_morphology_diagnostics),
+    )
+    metrics_accum: dict[str, float] = {}
+    metrics_counts: dict[str, int] = {}
+    n_seen = 0
+    for batch in batches:
+        clean = batch["clean_ecg"].to(device=runtime_graph.device, dtype=torch.float32)
+        (
+            _clean_raw,
+            _s2,
+            clean_norm,
+            stage3,
+            _med,
+            _scl,
+        ) = runtime_graph._stage2_stage3(
+            clean=clean,
+            mode=str(batch.get("mode", eval_mode)),
+            seed=int(batch.get("seed", 0)),
+            stage2_config=batch.get("stage2_config"),
+        )
+        reconstructed = denoiser(stage3)
+        if reconstructed.shape != clean_norm.shape:
+            raise ValueError(
+                f"Baseline output shape {tuple(reconstructed.shape)} != target {tuple(clean_norm.shape)}"
+            )
+        m = compute_validation_metrics(
+            clean=clean_norm,
+            reconstructed=reconstructed,
+            corrupted=stage3,
+            config=registry_cfg,
+        )
+        _accumulate_validation_metrics(m, metrics_accum, metrics_counts)
+        n_seen += 1
+    if n_seen == 0:
+        raise RuntimeError("No baseline evaluation batches were processed.")
+    return {"loss_total": float("nan"), "skipped_batches": 0.0, **_finalize_validation_metrics(metrics_accum, metrics_counts)}
+
+
 @torch.no_grad()
 def evaluate_one_epoch(
     trainer: Any,
@@ -182,20 +286,7 @@ def evaluate_one_epoch(
             corrupted=outputs.get("corrupted_tensor"),
             config=registry_cfg,
         )
-        for k, v in m.items():
-            if not isinstance(v, (float, int)):
-                continue
-            fv = float(v)
-            if k in EVALUATION_SUM_METRIC_KEYS:
-                if math.isfinite(fv):
-                    metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
-                continue
-            if k in EVALUATION_DERIVED_RATE_KEYS:
-                continue
-            if not math.isfinite(fv):
-                continue
-            metrics_accum[k] = metrics_accum.get(k, 0.0) + fv
-            metrics_counts[k] = metrics_counts.get(k, 0) + 1
+        _accumulate_validation_metrics(m, metrics_accum, metrics_counts)
         n_seen += 1
         if show_progress and loop_cfg.verbose_steps and (step_idx % max(1, int(loop_cfg.log_every_n_steps)) == 0):
             step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
@@ -213,15 +304,5 @@ def evaluate_one_epoch(
 
     if n_seen == 0:
         raise RuntimeError("All validation batches were skipped due to instability.")
-    averaged: dict[str, float] = {}
-    for k, total in metrics_accum.items():
-        if k in EVALUATION_SUM_METRIC_KEYS:
-            averaged[k] = total
-            continue
-        count = metrics_counts.get(k, 0)
-        averaged[k] = total / max(1, count)
-    for rate_key, (num_key, den_key) in EVALUATION_DERIVED_RATE_KEYS.items():
-        denom = averaged.get(den_key, 0.0)
-        numer = averaged.get(num_key, 0.0)
-        averaged[rate_key] = float(numer / denom) if denom > 0 else float("nan")
+    averaged = _finalize_validation_metrics(metrics_accum, metrics_counts)
     return {"loss_total": loss_total / max(1, n_seen), "skipped_batches": float(n_skipped), **averaged}
