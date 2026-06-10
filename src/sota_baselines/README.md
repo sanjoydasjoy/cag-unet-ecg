@@ -84,10 +84,12 @@ git checkout f32cd5a47bd99e6064a894711af49366e627b748
 ```
 
 **Documented assumptions / deviations (recorded in metrics JSON `baseline_provenance`):**
-* DeScoD is single-lead, trained on 512-sample QTDB beats (native 250 Hz). We
-  apply it per-lead with resample(500→250 Hz) + 512-sample segmentation
-  (`SingleLeadSegmentAdapter`). Using the shipped weights on PTB-XL 12-lead
-  500 Hz strips is a **cross-domain** evaluation — report it as such.
+* DeScoD pretrained checkpoints are trained on 512-sample windows at **360 Hz**
+  (QTDB beats resampled via `Prepare_QTDatabase.py` `newFs=360`; NSTDB BW noise
+  at native 360 Hz, indexed in 512-sample chunks — see `data_preparation.py`).
+  For pretrained inference we resample per-lead **500→360 Hz** + 512-sample
+  segmentation (`SingleLeadSegmentAdapter`). Using shipped weights on PTB-XL
+  Stage-3 strips is **cross-domain** — report it as such.
 * Two unused imports (`torchsummary`, `leaf_audio_pytorch`) in the vendored
   `denoising_model_small.py` (referenced only in its `__main__` demo) are satisfied
   with lightweight import-time stubs. The model code is not modified.

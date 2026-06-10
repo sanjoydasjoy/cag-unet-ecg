@@ -23,13 +23,36 @@ What this wrapper does
   model's native single-lead 512-sample segments and back
   (:class:`SingleLeadSegmentAdapter`).
 
+Official pretrained checkpoint sampling rate (traced from vendored code)
+---------------------------------------------------------------------
+* QTDB clean beats: resampled to **360 Hz** via ``resample_poly(..., newFs=360,
+  fields['fs'])`` in ``_vendor/Data_Preparation/Prepare_QTDatabase.py`` (L11,
+  L70–75).
+* NSTDB BW noise: loaded at native WFDB rate (no resample in
+  ``Prepare_NSTDB.py``); combined with 512-sample beat windows in
+  ``data_preparation.py`` (L137–144) — therefore training tensors are **512
+  samples at 360 Hz** (NSTDB is 360 Hz on PhysioNet; beat/noise indexing assumes
+  matched rate).
+* Training entry: ``main_exp.py`` → ``Data_Preparation(n_type)`` → permute to
+  ``(N, 1, 512)`` → ``utils.train`` → saves ``check_points/noise_type_{n}/model.pth``.
+* No additional resampling exists between data tensors and ``DDPM`` forward.
+
+Faithful pretrained inference (what we reproduce vs what we cannot)
+---------------------------------------------------------------------
+Reproduced for shipped weights:
+  1. Resample pipeline input 500 Hz → **360 Hz** (``model_fs_hz=360``).
+  2. Non-overlapping **512-sample** segments per lead.
+  3. Official ``DDPM.denoising`` on ``(N, 1, 512)`` tensors.
+
+NOT reproduced (cross-domain when using PTB-XL Stage-3):
+  * QTDB beat isolation, ``init_padding=16``, baseline centering
+    ``beat - (beat[0]+beat[-1])/2`` (``data_preparation.py`` L118–123).
+  * NSTDB BW noise injection (we denoise Stage-3 corrupted signal instead).
+
 Documented reproducibility assumptions / deviations
 ---------------------------------------------------
-* Native preprocessing: DeScoD trains on single QTDB beats placed in 512-sample
-  windows (QTDB native rate 250 Hz). We therefore resample 500 Hz -> 250 Hz and
-  segment to 512 samples. This is a *cross-domain* use of the pretrained weights
-  (PTB-XL 12-lead continuous strips vs QTDB single beats); report accordingly. A
-  fair "retrained-on-Stage-2-corruption" arm should use train_descod.py (planned).
+* Pretrained weights are applied cross-domain to PTB-XL 12-lead 500 Hz strips.
+  A fair arm uses ``train_descod.py`` with ``--baseline-native-fs 500``.
 * Two unused imports in the vendored ``denoising_model_small.py``
   (``torchsummary``, ``leaf_audio_pytorch`` — only referenced in that file's
   ``__main__`` demo) are satisfied with lightweight stubs at import time so the
@@ -53,8 +76,8 @@ _REPO = "https://github.com/HuayuLiArizona/Score-based-ECG-Denoising"
 _COMMIT = "f32cd5a47bd99e6064a894711af49366e627b748"
 _DEFAULT_VENDOR = Path(__file__).resolve().parent / "_vendor"
 
-# DeScoD native preprocessing (from the official Data_Preparation + config).
-_NATIVE_FS_HZ = 250.0  # QTDB native sampling rate
+# Official pretrained training rate (see Prepare_QTDatabase.py newFs=360).
+_NATIVE_FS_HZ = 360.0
 _SEGMENT_LEN = 512
 
 
@@ -131,8 +154,8 @@ class DeScoDDenoiser(ECGDenoiserBaseline):
             repository=_REPO,
             repository_commit=_COMMIT,
             deviations=(
-                "Pretrained QTDB-beat + NSTDB-BW weights applied cross-domain to "
-                "PTB-XL 12-lead 500 Hz via per-lead resample(500->250 Hz)+512-sample "
+                "Pretrained QTDB-beat (360 Hz) + NSTDB-BW weights applied cross-domain "
+                "to PTB-XL 12-lead 500 Hz via per-lead resample(500->360 Hz)+512-sample "
                 "segmentation (SingleLeadSegmentAdapter).",
                 f"n_shots={n_shots}, noise_type={noise_type} (official ensemble averaging).",
                 *deviations,
