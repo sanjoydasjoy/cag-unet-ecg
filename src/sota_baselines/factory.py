@@ -30,11 +30,12 @@ def build_baseline(
     mt = model_type.lower()
     extra_deviations = (deviation_note,) if deviation_note else ()
     if mt == "bandpass":
-        from .bandpass import BandpassDenoiser
+        # Import from submodule directly (Kaggle infra may clear __init__.py exports).
+        from .bandpass.filter import BandpassDenoiser
 
         return BandpassDenoiser(fs_hz=fs_hz)
     if mt == "descod":
-        from .descod_ecg import DeScoDDenoiser
+        from .descod_ecg.model_wrapper import DeScoDDenoiser
 
         kwargs: dict = {}
         if native_fs_hz is not None:
@@ -50,7 +51,7 @@ def build_baseline(
             **kwargs,
         )
     if mt == "cbam_dae":
-        from .cbam_dae import CbamDaeDenoiser
+        from .cbam_dae.model_wrapper import CbamDaeDenoiser
 
         return CbamDaeDenoiser(
             weights_path=weights_path,
