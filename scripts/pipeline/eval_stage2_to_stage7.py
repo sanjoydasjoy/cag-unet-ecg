@@ -122,6 +122,18 @@ def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device:
             )
         )
     )
+    out.update(
+        {
+            "test_loss_total": float(out.get("loss_total", float("nan"))),
+            "test_corr": float(out.get("corr", float("nan"))),
+            "test_pcc": float(out.get("pcc", float("nan"))),
+            "test_rmse": float(out.get("rmse", float("nan"))),
+            "test_prd": float(out.get("prd", float("nan"))),
+            "test_mae": float(out.get("mae", float("nan"))),
+            "test_snr": float(out.get("snr", float("nan"))),
+            "test_snr_imp": float(out.get("snr_imp", float("nan"))),
+        }
+    )
     if "rmse" in out:
         out["mse"] = float(out["rmse"]) ** 2
 

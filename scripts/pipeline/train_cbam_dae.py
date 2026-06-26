@@ -42,6 +42,9 @@ def main() -> None:
     ap.add_argument("--base-seed", type=int, default=42)
     ap.add_argument("--device", type=str, default="auto")
     ap.add_argument("--out", type=str, required=True)
+    ap.add_argument("--checkpoint-dir", type=str, default=None)
+    ap.add_argument("--metrics-json", type=str, default=None)
+    ap.add_argument("--run-id", type=str, default=None)
     args = ap.parse_args()
 
     apply_determinism(seed=int(args.base_seed), deterministic_algorithms=False)
@@ -50,8 +53,11 @@ def main() -> None:
     df = load_ptbxl_metadata(paths.ptbxl_database_csv)
     splits = split_by_official_folds(df)
     train_df = splits[str(args.split)]
+    val_df = splits["val"] if str(args.split) != "val" else splits["train"]
     if train_df.empty:
         raise SystemExit(f"Split '{args.split}' is empty")
+    if val_df.empty:
+        raise SystemExit("Validation split is empty")
 
     runtime_graph = FailureAwarePhysioPipelineTorch(
         fs_hz=float(args.fs), noise_pools_dir=paths.noise_pools_dir, device=device, model_variant="m2"
@@ -69,23 +75,43 @@ def main() -> None:
         mode=str(args.mode),
         stage2_config=stage2_config,
     )
+    val_batches, _ = sample_batches(
+        val_df,
+        split_name="val",
+        ptbxl_root=paths.ptbxl_root,
+        fs=int(args.fs),
+        batch_size=int(args.batch_size),
+        steps=max(1, int(args.steps // 4)),
+        base_seed=int(args.base_seed) + 1,
+        epoch=0,
+        mode=str(args.mode),
+        stage2_config=stage2_config,
+    )
     print(f"Generating training segments from {len(batches)} batches ...")
     noisy, clean = generate_segment_dataset(
         runtime_graph, batches, mode=str(args.mode), segment_length=int(args.segment_length)
+    )
+    print(f"Generating validation segments from {len(val_batches)} batches ...")
+    val_noisy, val_clean = generate_segment_dataset(
+        runtime_graph, val_batches, mode=str(args.mode), segment_length=int(args.segment_length)
     )
     print(f"Segments: noisy={tuple(noisy.shape)} clean={tuple(clean.shape)}")
 
     ds = TensorDataset(noisy, clean)
     loader = DataLoader(ds, batch_size=int(args.train_batch_size), shuffle=True, drop_last=True)
+    val_ds = TensorDataset(val_noisy, val_clean)
+    val_loader = DataLoader(val_ds, batch_size=int(args.train_batch_size), shuffle=False, drop_last=False)
 
     model = CBAMDAE().to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=float(args.lr))
     loss_fn = torch.nn.MSELoss()
+    best_val_loss = float("inf")
+    best_state = None
 
-    model.train()
     for epoch in range(int(args.epochs)):
         running = 0.0
         n = 0
+        model.train()
         for noisy_b, clean_b in loader:
             noisy_b = noisy_b.to(device).unsqueeze(1)
             clean_b = clean_b.to(device).unsqueeze(1)
@@ -96,10 +122,31 @@ def main() -> None:
             optimizer.step()
             running += float(loss.detach().cpu())
             n += 1
-        print(f"epoch {epoch + 1}/{args.epochs} | mse={running / max(1, n):.6f}")
+        train_loss = running / max(1, n)
+        model.eval()
+        val_running = 0.0
+        val_n = 0
+        with torch.no_grad():
+            for noisy_b, clean_b in val_loader:
+                noisy_b = noisy_b.to(device).unsqueeze(1)
+                clean_b = clean_b.to(device).unsqueeze(1)
+                out = model(noisy_b)
+                val_loss = loss_fn(out, clean_b)
+                val_running += float(val_loss.detach().cpu())
+                val_n += 1
+        val_loss_value = val_running / max(1, val_n)
+        print(f"epoch {epoch + 1}/{args.epochs} | mse={train_loss:.6f} | val_mse={val_loss_value:.6f}")
+        if val_loss_value < best_val_loss:
+            best_val_loss = val_loss_value
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    best_path = Path(args.checkpoint_dir) / "best_model.pt" if args.checkpoint_dir else out_path.parent / "best_model.pt"
+    best_path.parent.mkdir(parents=True, exist_ok=True)
+    if best_state is None:
+        best_state = model.state_dict()
+    torch.save(best_state, best_path)
     torch.save(
         {
             "model_state": model.state_dict(),
@@ -111,7 +158,23 @@ def main() -> None:
         },
         out_path,
     )
-    print(json.dumps({"saved": str(out_path.resolve()), "n_segments": int(noisy.shape[0])}, indent=2))
+    manifest = {
+        "run_id": args.run_id,
+        "mode": str(args.mode),
+        "split": str(args.split),
+        "final_checkpoint": str(out_path.resolve()),
+        "best_checkpoint": str(best_path.resolve()),
+        "best_val_loss": float(best_val_loss),
+        "n_segments_train": int(noisy.shape[0]),
+        "n_segments_val": int(val_noisy.shape[0]),
+    }
+    if args.checkpoint_dir:
+        Path(args.checkpoint_dir).mkdir(parents=True, exist_ok=True)
+        (Path(args.checkpoint_dir) / "run_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if args.metrics_json:
+        Path(args.metrics_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.metrics_json).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(json.dumps({"saved": str(out_path.resolve()), "best_saved": str(best_path.resolve()), "n_segments": int(noisy.shape[0])}, indent=2))
 
 
 if __name__ == "__main__":

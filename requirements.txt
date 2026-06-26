@@ -6,6 +6,7 @@ PyYAML
 wfdb
 neurokit2
 scipy
+scikit-learn
 
 # Validation/visualization utilities for the corruption engine
 matplotlib
