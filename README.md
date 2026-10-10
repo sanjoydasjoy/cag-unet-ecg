@@ -1,60 +1,51 @@
 # ECG Thesis Pipeline
 
-This folder is your implementation workspace for the thesis pipeline.
+Artifact-aware 12-lead ECG reconstruction with electrode-level acquisition-failure simulation.
+**Read first:** [docs/RESEARCH_LOCK.md](docs/RESEARCH_LOCK.md) (frozen research design) and
+[docs/WORK_PLAN.md](docs/WORK_PLAN.md) (what is done, what is next).
 
-- Raw datasets stay in sibling folders (e.g. `../ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.3/`).
-- All paths and experiment knobs live in `configs/default.yaml`.
-
-## Project structure (keep this stable)
+## Layout
 
 ```
 ecg_thesis/
-	configs/                # YAML configs (single source of truth)
-	data/
-		clean/                # optional pointers/notes only (do not copy+corrupt datasets here)
-		noise_pools/          # precomputed reusable noise traces (small, reusable)
-			baseline_wander/
-			emg/
-			motion/
-			impedance/
-			powerline/
-	outputs/                # generated outputs (plots, cached dicts, logs)
-		plots/
-		impedance_dict/
-	src/
-		thesis_pipeline/      # python package (loaders, corruption, preprocessing, etc.)
-	scripts/                # see scripts/README.md (3 folders, 10 scripts)
-		pipeline/             # train, eval, replay
-		experiments/          # BAFF, convergence, ablations
-		diagnostics/          # FiLM / param audits
-	docs/                   # design + mapping docs
+  configs/default.yaml     single source of truth (paths, filter, MC passes, loss weights, corruption arms)
+  data/
+    noise_pools/nstdb/     NSTDB BW/MA/EM traces at 500 Hz (time-split 70/15/15 at sampling time)
+    splits/                FROZEN PTB-XL manifests + MANIFEST_INFO.json (hash-checked; never regenerate)
+    raw/                   raw NSTDB (not in git)
+  src/
+    thesis_pipeline/       the package (data, corruption, preprocess, pipeline, encoder, uncertainty, training, evaluation)
+    models/                Stage 4 MC-dropout scout network
+    sota_baselines/        bandpass, CBAM-DAE, DeScoD-ECG wrappers
+  scripts/                 see scripts/README.md
+  tests/                   unittest suite (python -m unittest discover -s tests -t .)
+  notebooks/               Kaggle pipeline check
+  docs/                    lock, plan, specs (docs/_superseded/ = old documents kept for reference)
+  outputs/                 generated artifacts (git-ignored); outputs/runs/<run_id>/ per training run
 ```
 
-Core design: **hybrid dynamic corruption**
-- never permanently corrupt clean ECG
-- precompute heavy corruption components into `data/noise_pools/`
-- dynamically sample + mix corruptions at runtime
+PTB-XL lives next to this folder (`../ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.3/`);
+set `THESIS_PTBXL_ROOT` to override (Kaggle).
+
+## The locked data rules (enforced in code)
+
+- Train/val/test come only from the frozen manifests in `data/splits/`: `clean_train`, `clean_val`, `clean_test`
+  (no noise annotation, no pacemaker), `realnoise_test` (fold-10 records with noise annotations, final test only),
+  `realnoise_dev` (folds 1-9 noisy records; the ONLY real-noise set allowed for tuning), `electrode_problems_case_series`.
+- Noise severity: every arm draws its total additive SNR from `data/calibration/severity_wide_train.json`.
+- Synthetic noise for a split is drawn only from the matching NSTDB time segment (train / val / test).
+- Stage 3 normalization uses statistics of the **observed input only** (no clean signal needed), so the
+  same pipeline runs on real recordings (`infer_real.py`).
+- One loss and one checkpoint rule (lowest validation RMSE in mV) for every model variant.
 
 ## Quick start
 
-1. (Optional) Create a venv.
-2. Install dependencies when ready (see `requirements.txt`).
-3. See **`scripts/README.md`** for all commands.
-
 ```powershell
-cd d:\VSCode\THESIS\Defense-Setup\ecg_thesis
-$env:PYTHONPATH='src'
-python scripts/pipeline/train_stage2_to_stage7.py --help
+cd ecg_thesis
+$env:PYTHONPATH = "src"
+python -m unittest discover -s tests -t .                         # 50+ tests, ~30 s
+python -u scripts/pipeline/train_stage2_to_stage7.py --help
 ```
 
-## Stage 2 — noise pools (one-time setup)
-
-```powershell
-python scripts/pipeline/prepare_nstdb_noise_pools.py --nstdb-root data/raw/nstdb/1.0.0 --target-fs 500
-```
-
-Corruption engines live in `src/thesis_pipeline/corruption/` and `corruption_latent/`. See `docs/corruption_spec.md`.
-
-## How this maps to your thesis stages
-
-See `docs/pipeline.md` for the stage-by-stage mapping and implementation checklist.
+Kaggle: build the upload with `python scripts/setup/build_kaggle_bundle.py`, then follow
+`notebooks/kaggle_pipeline_check.ipynb`.

@@ -1,7 +1,7 @@
 """Build single-lead 512-sample (noisy, clean) training pairs from Stage-2/3.
 
 Both trainable baselines (CBAM-DAE port, DeScoD retrain) learn to map a corrupted
-Stage-3 signal back to the anchored-normalized clean target. To guarantee the
+Stage-3 signal back to the Stage-3-normalized clean target. To guarantee the
 baselines see the *identical* corruption + normalization as the M-models, we
 generate their training pairs by running the pipeline's own Stage-2/Stage-3 and
 slicing the result into single-lead, fixed-length windows.
@@ -17,6 +17,8 @@ from typing import Any, Iterable
 
 import torch
 import torch.nn.functional as F
+
+from thesis_pipeline.training.trainer import batch_seed
 
 
 def _to_segments(x: torch.Tensor, segment_length: int) -> torch.Tensor:
@@ -54,12 +56,15 @@ def generate_segment_dataset(
     noisy_all: list[torch.Tensor] = []
     clean_all: list[torch.Tensor] = []
     for batch in batches:
+        if "noise_split" not in batch:
+            raise KeyError("Batch must carry 'noise_split' (train/val/test) for Stage 2 noise sampling.")
         clean = batch["clean_ecg"].to(device=runtime_graph.device, dtype=torch.float32)
         (_craw, _s2, clean_norm, stage3, _med, _scl) = runtime_graph._stage2_stage3(
             clean=clean,
             mode=str(batch.get("mode", mode)),
-            seed=int(batch.get("seed", 0)),
+            seed=batch_seed(batch),
             stage2_config=batch.get("stage2_config"),
+            noise_split=str(batch["noise_split"]),
         )
         noisy, clean_seg = segment_pairs(clean_norm, stage3, segment_length)
         noisy_all.append(noisy.detach().cpu())

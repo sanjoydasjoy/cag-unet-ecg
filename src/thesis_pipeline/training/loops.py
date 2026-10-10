@@ -17,6 +17,7 @@ from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_M
 
 from .autocast_utils import autocast_context
 from .progress_log import log_live
+from .trainer import batch_seed
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,35 @@ class LoopConfig:
     log_every_n_steps: int = 25
     contract_checks: bool = True
     skip_non_finite_batches: bool = True
+    grad_accum_steps: int = 1
+
+
+def _rmse_mv_terms(outputs: dict[str, Any]) -> tuple[float, int]:
+    """Sum of squared error (mV^2) and sample count between reconstruction and clean reference in mV."""
+    recon_mv = outputs["reconstructed_tensor"] * outputs["norm_scale"] + outputs["norm_median"]
+    err = (recon_mv - outputs["clean_raw_tensor"]).double()
+    return float(torch.sum(err * err).detach().cpu()), int(err.numel())
+
+
+def _optimizer_step(trainer: Any, loop_cfg: LoopConfig) -> bool:
+    """Unscale (AMP), clip, step. Returns False when the step was skipped for non-finite gradients."""
+    params = trainer.all_trainable_parameters()
+    if trainer.amp_enabled:
+        trainer.scaler.unscale_(trainer.optimizer)
+    if loop_cfg.grad_clip_norm > 0:
+        torch.nn.utils.clip_grad_norm_(params, max_norm=loop_cfg.grad_clip_norm)
+    grads = [p.grad for p in params if p.grad is not None]
+    finite = all(bool(torch.isfinite(g).all().item()) for g in grads)
+    if trainer.amp_enabled:
+        # GradScaler skips the update itself when it found inf/nan and lowers the scale.
+        trainer.scaler.step(trainer.optimizer)
+        trainer.scaler.update()
+    elif finite:
+        trainer.optimizer.step()
+    elif not loop_cfg.skip_non_finite_batches:
+        raise ValueError("Pre-optimizer contract violation: non-finite gradient.")
+    trainer.optimizer.zero_grad(set_to_none=True)
+    return finite
 
 
 def train_one_epoch(
@@ -54,10 +84,15 @@ def train_one_epoch(
     if total_steps is None and hasattr(batches, "__len__"):
         total_steps = int(len(batches))  # type: ignore[arg-type]
 
+    accum = max(1, int(loop_cfg.grad_accum_steps))
+    pending = 0
     n_seen = 0
     n_skipped = 0
+    n_skipped_steps = 0
+    sse_mv = 0.0
+    n_mv = 0
+    trainer.optimizer.zero_grad(set_to_none=True)
     for step_idx, batch in enumerate(batches, start=1):
-        trainer.optimizer.zero_grad(set_to_none=True)
         try:
             with autocast_context(trainer.device, enabled=loop_cfg.amp_enabled, dtype=loop_cfg.amp_dtype):
                 outputs = trainer.forward_batch(batch, enforce_contracts=loop_cfg.contract_checks)
@@ -82,24 +117,19 @@ def train_one_epoch(
                     log_live(f"{prefix}Step {step_label} | skipped non-finite loss")
                 continue
             raise ValueError("Pre-optimizer contract violation: loss_total is non-finite.")
-        trainer.backward_step(loss)
-        if loop_cfg.grad_clip_norm > 0:
-            torch.nn.utils.clip_grad_norm_(trainer.all_trainable_parameters(), max_norm=loop_cfg.grad_clip_norm)
-        if loop_cfg.contract_checks:
-            grad_tensors = [p.grad for p in trainer.all_trainable_parameters() if p.grad is not None]
-            if grad_tensors and any(not bool(torch.isfinite(g).all().item()) for g in grad_tensors):
-                if loop_cfg.skip_non_finite_batches:
-                    n_skipped += 1
-                    trainer.optimizer.zero_grad(set_to_none=True)
-                    if show_progress:
-                        step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
-                        prefix = f"{epoch_label} " if epoch_label else ""
-                        log_live(f"{prefix}Step {step_label} | skipped non-finite gradients")
-                    continue
-                raise ValueError("Pre-optimizer contract violation: non-finite gradient.")
-        trainer.optimizer_step()
+        trainer.backward_step(loss / accum)
+        pending += 1
+        if pending == accum:
+            if not _optimizer_step(trainer, loop_cfg):
+                n_skipped_steps += 1
+                if show_progress:
+                    log_live(f"{epoch_label or ''} Step {step_idx} | optimizer step skipped (non-finite gradients)")
+            pending = 0
 
         loss_total += float(loss.detach().cpu())
+        sse, cnt = _rmse_mv_terms(outputs)
+        sse_mv += sse
+        n_mv += cnt
         m = compute_training_metrics(
             clean=outputs["clean_tensor"],
             reconstructed=outputs["reconstructed_tensor"],
@@ -119,10 +149,18 @@ def train_one_epoch(
             prefix = f"{epoch_label} " if epoch_label else ""
             log_live(f"{prefix}Step {step_label} | loss={loss_val:.4f} | lr={lr:.2e} | gpu_mem={gpu_mem_mb:.0f} MB")
 
+    if pending > 0 and not _optimizer_step(trainer, loop_cfg):
+        n_skipped_steps += 1
     if n_seen == 0:
         raise RuntimeError("All training batches were skipped due to instability.")
     n = max(1, n_seen)
-    return {"loss_total": loss_total / n, "skipped_batches": float(n_skipped), **{k: v / n for k, v in metrics_accum.items()}}
+    return {
+        "loss_total": loss_total / n,
+        "skipped_batches": float(n_skipped),
+        "skipped_optimizer_steps": float(n_skipped_steps),
+        "rmse_mv": math.sqrt(sse_mv / max(1, n_mv)),
+        **{k: v / n for k, v in metrics_accum.items()},
+    }
 
 
 def _accumulate_validation_metrics(
@@ -196,20 +234,18 @@ def evaluate_baseline_one_epoch(
     metrics_accum: dict[str, float] = {}
     metrics_counts: dict[str, int] = {}
     n_seen = 0
+    sse_mv = 0.0
+    n_mv = 0
     for batch in batches:
+        if "noise_split" not in batch:
+            raise KeyError("Batch must carry 'noise_split' (train/val/test) for Stage 2 noise sampling.")
         clean = batch["clean_ecg"].to(device=runtime_graph.device, dtype=torch.float32)
-        (
-            _clean_raw,
-            _s2,
-            clean_norm,
-            stage3,
-            _med,
-            _scl,
-        ) = runtime_graph._stage2_stage3(
+        clean_mv, _s2, clean_norm, stage3, norm_median, norm_scale = runtime_graph._stage2_stage3(
             clean=clean,
             mode=str(batch.get("mode", eval_mode)),
-            seed=int(batch.get("seed", 0)),
+            seed=batch_seed(batch),
             stage2_config=batch.get("stage2_config"),
+            noise_split=str(batch["noise_split"]),
         )
         reconstructed = denoiser(stage3)
         if reconstructed.shape != clean_norm.shape:
@@ -223,10 +259,25 @@ def evaluate_baseline_one_epoch(
             config=registry_cfg,
         )
         _accumulate_validation_metrics(m, metrics_accum, metrics_counts)
+        sse, cnt = _rmse_mv_terms(
+            {
+                "reconstructed_tensor": reconstructed,
+                "norm_scale": norm_scale,
+                "norm_median": norm_median,
+                "clean_raw_tensor": clean_mv,
+            }
+        )
+        sse_mv += sse
+        n_mv += cnt
         n_seen += 1
     if n_seen == 0:
         raise RuntimeError("No baseline evaluation batches were processed.")
-    return {"loss_total": float("nan"), "skipped_batches": 0.0, **_finalize_validation_metrics(metrics_accum, metrics_counts)}
+    return {
+        "loss_total": float("nan"),
+        "skipped_batches": 0.0,
+        "rmse_mv": math.sqrt(sse_mv / max(1, n_mv)),
+        **_finalize_validation_metrics(metrics_accum, metrics_counts),
+    }
 
 
 @torch.no_grad()
@@ -257,6 +308,8 @@ def evaluate_one_epoch(
         log_live(f"[val] {epoch_label} started ({total_steps or '?'} steps)")
     n_seen = 0
     n_skipped = 0
+    sse_mv = 0.0
+    n_mv = 0
     for step_idx, batch in enumerate(batches, start=1):
         try:
             outputs = trainer.forward_batch(batch, enforce_contracts=loop_cfg.contract_checks)
@@ -280,6 +333,9 @@ def evaluate_one_epoch(
                 continue
             raise ValueError("Validation contract violation: loss_total is non-finite.")
         loss_total += float(loss.detach().cpu())
+        sse, cnt = _rmse_mv_terms(outputs)
+        sse_mv += sse
+        n_mv += cnt
         m = compute_validation_metrics(
             clean=outputs["clean_tensor"],
             reconstructed=outputs["reconstructed_tensor"],
@@ -305,4 +361,9 @@ def evaluate_one_epoch(
     if n_seen == 0:
         raise RuntimeError("All validation batches were skipped due to instability.")
     averaged = _finalize_validation_metrics(metrics_accum, metrics_counts)
-    return {"loss_total": loss_total / max(1, n_seen), "skipped_batches": float(n_skipped), **averaged}
+    return {
+        "loss_total": loss_total / max(1, n_seen),
+        "skipped_batches": float(n_skipped),
+        "rmse_mv": math.sqrt(sse_mv / max(1, n_mv)),
+        **averaged,
+    }

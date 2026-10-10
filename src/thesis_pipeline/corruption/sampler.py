@@ -7,6 +7,15 @@ from typing import Protocol
 
 import numpy as np
 
+# Contiguous time segments of every NSTDB trace (WORK_PLAN 1.1). Windows are drawn
+# entirely inside one segment, so train/val/test never share a noise sample.
+NOISE_SPLIT_FRACTIONS: dict[str, tuple[float, float]] = {
+    "train": (0.0, 0.70),
+    "val": (0.70, 0.85),
+    "test": (0.85, 1.0),
+    "all": (0.0, 1.0),  # figures / diagnostics only, never for experiments
+}
+
 
 class NoiseSampler(Protocol):
     def sample(self, noise_type: str, n_samples: int) -> np.ndarray: ...
@@ -14,22 +23,10 @@ class NoiseSampler(Protocol):
 
 @dataclass(frozen=True)
 class NSTDBPoolLayout:
-    """Default on-disk layout for pre-resampled NSTDB noise pools.
-
-    Required constraints (per spec):
-    - Pre-resampled offline (NO runtime resampling)
-    - Continuous waveform slices
+    """On-disk layout for pre-resampled NSTDB noise pools.
 
     Expected directory layout under `noise_pools_dir`:
-      nstdb/
-        fs100/
-          bw/*.npy
-          ma/*.npy
-          em/*.npy
-        fs500/
-          ...
-
-    Each .npy must contain a 1D float array in raw amplitude units.
+      nstdb/fs500/{bw,ma,em}/*.npy   (1D float arrays in raw amplitude units)
     """
 
     root_dirname: str = "nstdb"
@@ -38,22 +35,43 @@ class NSTDBPoolLayout:
         return f"fs{int(round(fs_hz))}"
 
 
+@lru_cache(maxsize=64)
+def _load_noise_array(path_str: str) -> np.ndarray:
+    arr = np.asarray(np.load(path_str))
+    if arr.ndim != 1:
+        raise ValueError(f"Noise file must be 1D array: {path_str}")
+    out = arr.astype(np.float32, copy=True)
+    out.setflags(write=False)
+    return out
+
+
+def segment_bounds(n_total: int, noise_split: str) -> tuple[int, int]:
+    """Return [start, end) sample indices of a split segment in a trace of length n_total."""
+    if noise_split not in NOISE_SPLIT_FRACTIONS:
+        raise ValueError(f"Unknown noise_split '{noise_split}'. Expected one of {tuple(NOISE_SPLIT_FRACTIONS)}.")
+    lo, hi = NOISE_SPLIT_FRACTIONS[noise_split]
+    return int(np.floor(lo * n_total)), int(np.floor(hi * n_total))
+
+
 class NSTDBNoiseSampler:
-    """Samples contiguous noise slices from precomputed NSTDB pools."""
+    """Samples contiguous noise windows from one time segment of the NSTDB pools."""
 
     def __init__(
         self,
         noise_pools_dir: Path,
         fs_hz: float,
+        *,
+        noise_split: str,
         rng: np.random.Generator | None = None,
         layout: NSTDBPoolLayout | None = None,
-        cache_arrays: bool = True,
     ) -> None:
+        if noise_split not in NOISE_SPLIT_FRACTIONS:
+            raise ValueError(f"Unknown noise_split '{noise_split}'. Expected one of {tuple(NOISE_SPLIT_FRACTIONS)}.")
         self.noise_pools_dir = Path(noise_pools_dir)
         self.fs_hz = float(fs_hz)
+        self.noise_split = noise_split
         self.rng = rng or np.random.default_rng()
         self.layout = layout or NSTDBPoolLayout()
-        self.cache_arrays = bool(cache_arrays)
 
         self._base = self.noise_pools_dir / self.layout.root_dirname / self.layout.fs_dir(self.fs_hz)
         if not self._base.exists():
@@ -65,7 +83,7 @@ class NSTDBNoiseSampler:
         self._files: dict[str, list[Path]] = {}
         for noise_type in ("bw", "ma", "em"):
             folder = self._base / noise_type
-            files = sorted([p for p in folder.glob("*.npy") if p.is_file()])
+            files = sorted(p for p in folder.glob("*.npy") if p.is_file())
             if files:
                 self._files[noise_type] = files
 
@@ -81,38 +99,16 @@ class NSTDBNoiseSampler:
             )
         return files[int(self.rng.integers(0, len(files)))]
 
-    @lru_cache(maxsize=128)
-    def _load_cached(self, path: Path) -> np.ndarray:
-        arr = np.load(path)
-        arr = np.asarray(arr)
-        if arr.ndim != 1:
-            raise ValueError(f"Noise file must be 1D array: {path}")
-        return arr.astype(np.float32, copy=False)
-
-    def _load(self, path: Path) -> np.ndarray:
-        if self.cache_arrays:
-            return self._load_cached(path)
-        arr = np.load(path)
-        arr = np.asarray(arr)
-        if arr.ndim != 1:
-            raise ValueError(f"Noise file must be 1D array: {path}")
-        return arr.astype(np.float32, copy=False)
-
     def sample(self, noise_type: str, n_samples: int) -> np.ndarray:
         n = int(n_samples)
         if n <= 0:
             raise ValueError("n_samples must be > 0")
-
-        noise_type = str(noise_type).lower()
-        path = self._choose_file(noise_type)
-        noise = self._load(path)
-
-        if noise.shape[0] < n:
+        path = self._choose_file(str(noise_type).lower())
+        noise = _load_noise_array(str(path))
+        seg_start, seg_end = segment_bounds(int(noise.shape[0]), self.noise_split)
+        if seg_end - seg_start < n:
             raise ValueError(
-                f"Noise file too short for requested slice: {path} has {noise.shape[0]} samples, need {n}. "
-                "(Per spec we do not resample at runtime; provide longer offline noise traces.)"
+                f"Noise segment '{self.noise_split}' of {path} has {seg_end - seg_start} samples, need {n}."
             )
-
-        start_max = noise.shape[0] - n
-        start = int(self.rng.integers(0, start_max + 1))
+        start = int(self.rng.integers(seg_start, seg_end - n + 1))
         return noise[start : start + n].copy()

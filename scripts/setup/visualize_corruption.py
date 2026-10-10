@@ -56,6 +56,7 @@ def main() -> None:
         noise_pools_dir=paths.noise_pools_dir,
         mode=args.system,
         seed=int(args.seed),
+        noise_split="all",
         stage2_config=stage2_cfg,
     )
     if args.system == "latent":

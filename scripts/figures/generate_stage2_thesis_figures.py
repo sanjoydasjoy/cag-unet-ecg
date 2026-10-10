@@ -87,6 +87,7 @@ def main() -> None:
         noise_pools_dir=paths.noise_pools_dir,
         mode="baseline",
         seed=int(args.seed),
+        noise_split="all",
         stage2_config=default_config(),
     )
     latent, latent_state = apply_stage2(
@@ -95,6 +96,7 @@ def main() -> None:
         noise_pools_dir=paths.noise_pools_dir,
         mode="latent",
         seed=int(args.seed),
+        noise_split="all",
         stage2_config=default_latent_config(),
     )
     latent_params = latent_state.get("params", {})
@@ -163,6 +165,7 @@ def main() -> None:
         noise_pools_dir=paths.noise_pools_dir,
         mode="baseline",
         seed=int(args.seed + 123),
+        noise_split="all",
         stage2_config=drop_cfg,
     )
     d = forced_dropout[:n_show, lead]
@@ -181,7 +184,7 @@ def main() -> None:
     plt.close(fig)
 
     # 5) Optional: NSTDB pool PSD snapshot
-    sampler = NSTDBNoiseSampler(paths.noise_pools_dir, fs_hz=fs_hz, rng=np.random.default_rng(args.seed))
+    sampler = NSTDBNoiseSampler(paths.noise_pools_dir, fs_hz=fs_hz, noise_split="all", rng=np.random.default_rng(args.seed))
     fig, ax = plt.subplots(1, 1, figsize=(12, 4), constrained_layout=True)
     for kind in ("bw", "ma", "em"):
         n = sampler.sample(kind, int(min(clean.shape[0], fs_hz * args.seconds)))

@@ -8,9 +8,17 @@ from typing import Any
 import torch
 
 from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch
+from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings
 from thesis_pipeline.training.autocast_utils import build_grad_scaler
 from thesis_pipeline.training.device import resolve_device, resolve_dtype
 from thesis_pipeline.utils.epoch_logger import print_epoch_summary
+
+
+def batch_seed(batch: dict[str, Any]) -> int | list[int]:
+    """Per-record corruption seeds when the batch carries them, else the legacy batch seed."""
+    if "sample_seeds" in batch:
+        return [int(s) for s in batch["sample_seeds"]]
+    return int(batch.get("seed", 0))
 
 
 @dataclass
@@ -40,9 +48,13 @@ class Stage2ToStage7Trainer:
         model_variant: str = "m2",
         ablate_uncertainty_maps_zero: bool = False,
         ablate_film_identity: bool = False,
-        ablate_stage6_prob_scaling_off: bool = False,
+        settings: RuntimeSettings | None = None,
     ) -> "Stage2ToStage7Trainer":
         dev = resolve_device(device)
+        settings = settings if settings is not None else RuntimeSettings()
+        head_width = getattr(model, "d_model", settings.d_model)
+        if int(head_width) != int(settings.d_model):
+            raise ValueError(f"Stage 6 head d_model={head_width} does not match settings.d_model={settings.d_model}")
         model = model.to(dev)
         runtime_graph = FailureAwarePhysioPipelineTorch(
             fs_hz=fs_hz,
@@ -51,7 +63,7 @@ class Stage2ToStage7Trainer:
             model_variant=model_variant,
             ablate_uncertainty_maps_zero=bool(ablate_uncertainty_maps_zero),
             ablate_film_identity=bool(ablate_film_identity),
-            ablate_stage6_prob_scaling_off=bool(ablate_stage6_prob_scaling_off),
+            settings=settings,
         )
         if optimizer is None:
             optimizer = torch.optim.AdamW(
@@ -65,26 +77,29 @@ class Stage2ToStage7Trainer:
                 step_size=int(scheduler_step_size),
                 gamma=float(scheduler_gamma),
             )
-        scaler = build_grad_scaler(enabled=amp_enabled)
+        amp_active = bool(amp_enabled) and dev.type == "cuda"
         return cls(
             model=model,
             runtime_graph=runtime_graph,
             optimizer=optimizer,
             scheduler=scheduler,
             device=dev,
-            amp_enabled=amp_enabled and dev.type == "cuda",
-            scaler=scaler,
+            amp_enabled=amp_active,
+            scaler=build_grad_scaler(enabled=amp_active),
         )
 
     def forward_batch(self, batch: dict[str, Any], enforce_contracts: bool = True) -> dict[str, torch.Tensor]:
+        if "noise_split" not in batch:
+            raise KeyError("Batch must carry 'noise_split' (train/val/test) for Stage 2 noise sampling.")
         clean = batch["clean_ecg"].to(device=self.device, dtype=resolve_dtype("float32"))
         state = self.runtime_graph.run_with_model(
             clean_ecg=clean,
             stage6_model=self.model,
             mode=str(batch.get("mode", "baseline")),
-            seed=int(batch.get("seed", 0)),
+            seed=batch_seed(batch),
             stage2_config=batch.get("stage2_config"),
             enforce_contracts=enforce_contracts,
+            noise_split=str(batch["noise_split"]),
         )
         out = {
             "loss_total": state.stage7_loss_system["loss_total"],
@@ -92,6 +107,8 @@ class Stage2ToStage7Trainer:
             "clean_raw_tensor": state.clean_ecg_tensor,
             "corrupted_tensor": state.stage3_preprocessed_tensor,
             "reconstructed_tensor": state.reconstruction_outputs["reconstructed_tensor"],
+            "norm_median": state.norm_median,
+            "norm_scale": state.norm_scale,
         }
         out.update(state.stage7_loss_system)
         return out

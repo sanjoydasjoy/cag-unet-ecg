@@ -81,6 +81,20 @@ class CorruptionMixer:
             scale = SNRController.compute_scaling(clean, noise, snr_db)
             corrupted = corrupted + noise * scale
 
+        # Optional: rescale the summed additive noise to a drawn TOTAL SNR (keeps the per-type mix), so the
+        # additive arm can share one severity distribution with the dipole and electrode arms.
+        calib = config.get("total_snr_calibration")
+        snr_range = config.get("total_snr_db_range")
+        if calib is not None or snr_range is not None:
+            from thesis_pipeline.corruption_electrode.severity import draw_snr_db  # lazy: avoids an import cycle
+
+            target_db = draw_snr_db(self.rng, {"snr_calibration": calib, "snr_db_range": snr_range})
+            added = corrupted - clean
+            p_added = float(np.mean(added.astype(np.float64) ** 2))
+            if p_added > 1e-18:
+                p_target = float(np.mean(clean.astype(np.float64) ** 2)) / (10.0 ** (target_db / 10.0))
+                corrupted = (clean + added * np.sqrt(p_target / p_added)).astype(np.float32)
+
         # Structural corruption AFTER additive mixing
         structural_cfg = config.get("structural", {})
         if structural_cfg.get("enabled", False):

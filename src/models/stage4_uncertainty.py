@@ -33,12 +33,23 @@ def _from_channels_first(x_cf: torch.Tensor, layout: Layout) -> torch.Tensor:
     return x_cf.transpose(1, 2).contiguous()
 
 
+DEFAULT_SCOUT_DILATIONS: tuple[int, int, int] = (1, 16, 64)
+
+
+def receptive_field(kernel_size: int, dilations: tuple[int, ...]) -> int:
+    """Receptive field (samples) of stacked stride-1 convolutions."""
+    return 1 + sum((int(kernel_size) - 1) * int(d) for d in dilations)
+
+
 class Stage4ScoutCNN(nn.Module):
-    """Lightweight 1D CNN scout network for MC-dropout uncertainty.
+    """Lightweight 1D CNN scout network for MC-dropout uncertainty and the reliability head.
 
     Constraints:
-    - No pooling / no downsampling
-    - Preserves temporal resolution
+    - No pooling / no downsampling; preserves temporal resolution
+    - Dilated convolutions: default dilations (1, 16, 64) with kernel 9 give a receptive field of
+      649 samples (1.3 s at 500 Hz), long enough to see baseline drift and lead-off episodes. The
+      thesis version used dilation 1 everywhere (25 samples = 50 ms), which a controlled toy test
+      showed is too short for slow artifacts (drift detection AUROC 0.75 vs 0.94).
     - Uses nn.Dropout (not Dropout1d)
     """
 
@@ -48,26 +59,31 @@ class Stage4ScoutCNN(nn.Module):
         hidden_channels: int = 48,
         kernel_size: int = 9,
         dropout_p: float = 0.15,
+        dilations: tuple[int, int, int] = DEFAULT_SCOUT_DILATIONS,
     ) -> None:
         super().__init__()
-        pad = _same_pad_1d(kernel_size)
-        self.conv1 = nn.Conv1d(in_channels, hidden_channels, kernel_size, padding=pad)
+        if len(dilations) != 3:
+            raise ValueError(f"Stage4ScoutCNN expects 3 dilations; got {dilations}")
+        d1, d2, d3 = (int(d) for d in dilations)
+        self.dilations = (d1, d2, d3)
+        self.conv1 = nn.Conv1d(in_channels, hidden_channels, kernel_size, padding=_same_pad_1d(kernel_size, d1), dilation=d1)
         self.drop1 = nn.Dropout(p=dropout_p)
-        self.conv2 = nn.Conv1d(hidden_channels, hidden_channels, kernel_size, padding=pad)
+        self.conv2 = nn.Conv1d(hidden_channels, hidden_channels, kernel_size, padding=_same_pad_1d(kernel_size, d2), dilation=d2)
         self.drop2 = nn.Dropout(p=dropout_p)
-        self.conv3 = nn.Conv1d(hidden_channels, hidden_channels, kernel_size, padding=pad)
+        self.conv3 = nn.Conv1d(hidden_channels, hidden_channels, kernel_size, padding=_same_pad_1d(kernel_size, d3), dilation=d3)
         self.drop3 = nn.Dropout(p=dropout_p)
         self.proj = nn.Conv1d(hidden_channels, in_channels, kernel_size=1, padding=0)
 
-    def forward(self, x_cf: torch.Tensor) -> torch.Tensor:
-        # x_cf: [B, C, T]
+    def forward(self, x_cf: torch.Tensor, return_features: bool = False):
+        # x_cf: [B, C, T]; features: [B, hidden, T] after the last dropout
         x = F.relu(self.conv1(x_cf))
         x = self.drop1(x)
         x = F.relu(self.conv2(x))
         x = self.drop2(x)
         x = F.relu(self.conv3(x))
         x = self.drop3(x)
-        return self.proj(x)
+        out = self.proj(x)
+        return (out, x) if return_features else out
 
 
 @dataclass(frozen=True)
@@ -76,6 +92,8 @@ class Stage4MCOutputs:
 
     uncertainty_map: torch.Tensor  # [B, C, T] or [B, T, C]
     rough_prediction: torch.Tensor  # mean prediction, same layout
+    reliability_lead_logits: torch.Tensor | None = None  # [B, 12, T] or [B, T, 12]; mean over MC passes
+    reliability_electrode_logits: torch.Tensor | None = None  # [B, 10, T] or [B, T, 10]
 
 
 class Stage4MCUncertaintyEstimator(nn.Module):
@@ -94,6 +112,9 @@ class Stage4MCUncertaintyEstimator(nn.Module):
         kernel_size: int = 9,
         dropout_p: float = 0.15,
         eps: float = 1e-8,
+        reliability_head: bool = False,
+        n_electrodes: int = 10,
+        dilations: tuple[int, int, int] = DEFAULT_SCOUT_DILATIONS,
     ) -> None:
         super().__init__()
         self.n_leads = int(n_leads)
@@ -103,7 +124,14 @@ class Stage4MCUncertaintyEstimator(nn.Module):
             hidden_channels=int(hidden_channels),
             kernel_size=int(kernel_size),
             dropout_p=float(dropout_p),
+            dilations=tuple(dilations),
         )
+        # Supervised reliability heads (time-resolved lead- and electrode-level corruption severity logits).
+        self.rel_lead: nn.Conv1d | None = None
+        self.rel_electrode: nn.Conv1d | None = None
+        if reliability_head:
+            self.rel_lead = nn.Conv1d(int(hidden_channels), self.n_leads, kernel_size=1)
+            self.rel_electrode = nn.Conv1d(int(hidden_channels), int(n_electrodes), kernel_size=1)
 
     @staticmethod
     def _enable_dropout_only(m: nn.Module) -> None:
@@ -131,8 +159,16 @@ class Stage4MCUncertaintyEstimator(nn.Module):
         # MC dropout: dropout stochastic, conv deterministic
         self._enable_dropout_only(self)
         preds = []
+        lead_logits = []
+        electrode_logits = []
         for _ in range(int(num_passes)):
-            preds.append(self.backbone(x_cf))
+            if self.rel_lead is None:
+                preds.append(self.backbone(x_cf))
+            else:
+                pred, feats = self.backbone(x_cf, return_features=True)
+                preds.append(pred)
+                lead_logits.append(self.rel_lead(feats))
+                electrode_logits.append(self.rel_electrode(feats))
         stacked = torch.stack(preds, dim=0)  # [S, B, C, T]
         mean_cf = torch.mean(stacked, dim=0)
         var_cf = torch.var(stacked, dim=0, unbiased=False)
@@ -146,5 +182,14 @@ class Stage4MCUncertaintyEstimator(nn.Module):
 
         uncertainty = _from_channels_first(var_cf, layout)
         rough = _from_channels_first(mean_cf, layout)
-        return Stage4MCOutputs(uncertainty_map=uncertainty, rough_prediction=rough)
+        rel_lead = rel_electrode = None
+        if lead_logits:
+            rel_lead = _from_channels_first(torch.stack(lead_logits, dim=0).mean(dim=0), layout)
+            rel_electrode = _from_channels_first(torch.stack(electrode_logits, dim=0).mean(dim=0), layout)
+        return Stage4MCOutputs(
+            uncertainty_map=uncertainty,
+            rough_prediction=rough,
+            reliability_lead_logits=rel_lead,
+            reliability_electrode_logits=rel_electrode,
+        )
 

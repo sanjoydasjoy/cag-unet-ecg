@@ -14,7 +14,6 @@ ABLATION_MODES: list[tuple[str, list[str]]] = [
     ("normal", []),
     ("no_u", ["--ablate-u-zero"]),
     ("no_film", ["--ablate-film-off"]),
-    ("no_stage6", ["--ablate-stage6-scaling-off"]),
     ("no_all", ["--ablate-all"]),
 ]
 
@@ -23,7 +22,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Run M2 checkpoint ablation eval matrix (eval-only).")
     ap.add_argument("--checkpoint", type=str, required=True, help="Path to best_model.pt")
     ap.add_argument("--output-dir", type=str, required=True, help="Directory for per-mode JSON + summary")
-    ap.add_argument("--mode", choices=["baseline", "latent"], default="baseline")
+    ap.add_argument("--mode", choices=["baseline", "latent", "dipole", "electrode"], default="baseline")
     ap.add_argument("--split", choices=["val", "test"], default="val")
     ap.add_argument("--fs", type=int, default=500)
     ap.add_argument("--batch-size", type=int, default=1)

@@ -5,8 +5,10 @@ from typing import Any
 
 import torch
 
-CONTRACT_VERSION = "stage2-stage7-full-pipeline-v2"
-LEGACY_CONTRACTS = {"stage4-stage5-contract-v1"}
+# v4: model fixes of 2026-10-11 (only-used modules, residual learned FiLM, artifact-aware Stage 6,
+#     dilated Stage 4, backbone/d_model in runtime_settings). v3 and older checkpoints are not loadable.
+CONTRACT_VERSION = "stage2-stage7-locked-v4"
+LEGACY_CONTRACTS: set[str] = set()
 
 
 def save_checkpoint(
@@ -20,7 +22,9 @@ def save_checkpoint(
     seed_manifest: dict[str, Any],
     config_snapshot: dict[str, Any],
     best_metrics: dict[str, float | int] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
+    """Save Stage 4/5/6 weights + optimizer/scheduler. ``extra`` carries resume state (history, RNG, scaler)."""
     model_variant = config_snapshot.get("model_variant")
     encoder_input_channels = config_snapshot.get("encoder_input_channels")
     payload: dict[str, Any] = {
@@ -37,9 +41,13 @@ def save_checkpoint(
         "model_variant": model_variant,
         "encoder_input_channels": encoder_input_channels,
         "contract_version": CONTRACT_VERSION,
+        "extra": extra or {},
     }
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(payload, path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    torch.save(payload, tmp)
+    tmp.replace(path)
 
 
 def load_checkpoint(

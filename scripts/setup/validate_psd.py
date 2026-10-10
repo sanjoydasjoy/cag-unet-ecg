@@ -20,7 +20,7 @@ def main() -> None:
 
     _, paths = load_config()
     rng = np.random.default_rng(args.seed)
-    sampler = NSTDBNoiseSampler(paths.noise_pools_dir, fs_hz=args.fs, rng=rng)
+    sampler = NSTDBNoiseSampler(paths.noise_pools_dir, fs_hz=args.fs, noise_split="all", rng=rng)
     print("available_noise_types=", sampler.available_noise_types())
 
     results: dict[str, tuple[np.ndarray, np.ndarray]] = {}

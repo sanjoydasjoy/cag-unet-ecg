@@ -1,40 +1,75 @@
+"""Stage 5 encoder: CNN + Transformer, conditioned on Stage 4 (uncertainty U, reliability R).
+
+Variants (identical everywhere except how Stage 4 information enters):
+  m0  ECG only. No conditioning modules are built.
+  m1  Input concatenation: [ECG, U (, R)] with Stage 4 detached.
+  m2  Learned conditioning: gated residual of the conditioning map added to the input, and residual temporal
+      FiLM on the convolutional features (gamma = 1 + delta, beta; zero-initialised so training starts at identity).
+
+Backbones:
+  v1  thesis backbone: conv stem at full resolution, Transformer over all T samples (no positional encoding).
+  v2  conv stem, 4x strided downsampling, sinusoidal positional encoding, Transformer over T/4 tokens,
+      nearest-neighbour upsampling with a full-resolution skip connection (U-Net-style). Attention cost is 16x lower.
+
+Changes vs the thesis implementation (RESEARCH_LOCK change log 2026-10-11): modules a variant does not use are no
+longer built (they inflated M0/M1 parameter counts by 52K); the fixed, non-learned input FiLM (which amplified the
+leads with higher uncertainty) is removed; the temporal FiLM is residual instead of multiplying features by a
+near-zero random gamma at initialisation.
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal, cast
+import math
+from typing import TYPE_CHECKING, Literal, cast
 
-import numpy as np
 import torch
 from torch import nn
 
-from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
+if TYPE_CHECKING:  # annotation only: a runtime import would create the cycle pipeline -> encoder -> pipeline
+    from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
 
-from .latent_modulation import modulate_latent_embeddings
+Variant = Literal["m0", "m1", "m2"]
+Backbone = Literal["v1", "v2"]
+DOWNSAMPLE = 4
 
 
-@dataclass(frozen=True)
-class FailureAwareEncoder:
-    """Stage 5 encoder interface with uncertainty-conditioned latent modulation."""
+def sinusoidal_positions(length: int, d_model: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """(length, d_model) fixed sinusoidal positional encoding (Vaswani et al., 2017)."""
+    position = torch.arange(length, device=device, dtype=torch.float32)[:, None]
+    div = torch.exp(torch.arange(0, d_model, 2, device=device, dtype=torch.float32) * (-math.log(10000.0) / d_model))
+    pe = torch.zeros(length, d_model, device=device, dtype=torch.float32)
+    pe[:, 0::2] = torch.sin(position * div)
+    pe[:, 1::2] = torch.cos(position * div[: pe[:, 1::2].shape[1]])
+    return pe.to(dtype)
 
-    def encode(self, stage5_inputs: Stage5Inputs) -> tuple[Stage5Inputs, np.ndarray]:
-        stage3_tensor = np.asarray(stage5_inputs.ecg_tensor, dtype=np.float32)
-        film_parameters = {
-            "gamma": np.asarray(stage5_inputs.uncertainty_outputs.film_gamma, dtype=np.float32),
-            "beta": np.asarray(stage5_inputs.uncertainty_outputs.film_beta, dtype=np.float32),
-        }
-        modulated = modulate_latent_embeddings(stage3_tensor, film_parameters=film_parameters)
 
-        # Lightweight latent summary placeholder: mean over time axis.
-        if modulated.ndim == 1:
-            latent = np.array([float(np.mean(modulated))], dtype=np.float32)
-        else:
-            latent = np.mean(modulated, axis=0).astype(np.float32)
+class _ResidualFiLM(nn.Module):
+    """Temporal FiLM: features * (1 + delta_gamma) + beta, computed from the conditioning map; identity at init."""
 
-        return stage5_inputs, latent
+    def __init__(self, cond_channels: int, d_model: int, stride: int = 1) -> None:
+        super().__init__()
+        self.stride = int(stride)
+        self.net = nn.Sequential(
+            nn.Conv1d(cond_channels, 64, kernel_size=3, padding=1),
+            nn.GELU(),
+            nn.Conv1d(64, 2 * d_model, kernel_size=3, padding=1),
+        )
+        nn.init.zeros_(self.net[2].weight)
+        nn.init.zeros_(self.net[2].bias)
+
+    def forward(self, feats_bct: torch.Tensor, cond_btc: torch.Tensor) -> torch.Tensor:
+        cond = cond_btc
+        if self.stride > 1:  # deterministic average pooling by reshape (T is padded to a multiple of stride)
+            b, t, c = cond.shape
+            cond = cond.reshape(b, t // self.stride, self.stride, c).mean(dim=2)
+        delta_gamma, beta = torch.chunk(self.net(cond.transpose(1, 2)), chunks=2, dim=1)
+        if delta_gamma.shape != feats_bct.shape:
+            raise ValueError(f"FiLM shape mismatch: film={tuple(delta_gamma.shape)} feats={tuple(feats_bct.shape)}")
+        return feats_bct * (1.0 + delta_gamma) + beta
 
 
 class FailureAwareEncoderTorch(nn.Module):
-    """Stage 5 torch-native CNN-Transformer hybrid with FiLM lead-wise conditioning."""
+    """Stage 5 torch-native encoder (see module docstring)."""
 
     def __init__(
         self,
@@ -44,23 +79,60 @@ class FailureAwareEncoderTorch(nn.Module):
         num_layers: int = 2,
         conv_kernel: int = 7,
         dropout: float = 0.1,
-        model_variant: Literal["m0", "m1", "m2"] = "m2",
+        model_variant: Variant = "m2",
+        reliability_conditioning: bool = False,
+        backbone: Backbone = "v1",
     ) -> None:
         super().__init__()
-        self.n_leads = int(n_leads)
-        self.d_model = int(d_model)
         variant = str(model_variant).lower()
         if variant not in {"m0", "m1", "m2"}:
             raise ValueError(f"Unsupported model_variant: {model_variant}")
-        self.model_variant = cast(Literal["m0", "m1", "m2"], variant)
-        self.encoder_input_channels = self.n_leads * 2 if self.model_variant == "m1" else self.n_leads
-        padding = conv_kernel // 2
-        self.temporal_conv = nn.Sequential(
-            nn.Conv1d(self.encoder_input_channels, self.d_model, kernel_size=conv_kernel, padding=padding),
-            nn.GELU(),
-            nn.Conv1d(self.d_model, self.d_model, kernel_size=3, padding=1),
-            nn.GELU(),
+        if backbone not in ("v1", "v2"):
+            raise ValueError(f"Unsupported backbone: {backbone}")
+        if int(d_model) % int(nhead) != 0:
+            raise ValueError(f"d_model={d_model} must be divisible by nhead={nhead}")
+        self.n_leads = int(n_leads)
+        self.d_model = int(d_model)
+        self.model_variant = cast(Variant, variant)
+        self.backbone = cast(Backbone, backbone)
+        self.reliability_conditioning = bool(reliability_conditioning)
+        self.film_enabled = True  # set False by the conditioning ablation "FiLM off"
+        self.cond_channels = self.n_leads * (2 if self.reliability_conditioning else 1)
+        self.encoder_input_channels = (
+            self.n_leads + self.cond_channels if self.model_variant == "m1" else self.n_leads
         )
+
+        if self.model_variant == "m2":
+            # Gated residual of the conditioning map, added to the input ECG (learned, per lead).
+            self.m2_cond_proj = nn.Sequential(nn.Linear(self.cond_channels, self.n_leads), nn.Tanh())
+            self.m2_cond_norm = nn.LayerNorm(self.n_leads)
+            self.m2_cond_gate = nn.Sequential(nn.Linear(self.cond_channels, self.n_leads), nn.Sigmoid())
+            self.m2_film = _ResidualFiLM(self.cond_channels, self.d_model, stride=DOWNSAMPLE if backbone == "v2" else 1)
+
+        pad = conv_kernel // 2
+        if self.backbone == "v1":
+            self.temporal_conv = nn.Sequential(
+                nn.Conv1d(self.encoder_input_channels, self.d_model, kernel_size=conv_kernel, padding=pad),
+                nn.GELU(),
+                nn.Conv1d(self.d_model, self.d_model, kernel_size=3, padding=1),
+                nn.GELU(),
+            )
+        else:
+            half = self.d_model // 2
+            self.stem = nn.Sequential(
+                nn.Conv1d(self.encoder_input_channels, half, kernel_size=conv_kernel, padding=pad),
+                nn.GELU(),
+            )
+            self.down = nn.Sequential(
+                nn.Conv1d(half, self.d_model, kernel_size=5, stride=2, padding=2),
+                nn.GELU(),
+                nn.Conv1d(self.d_model, self.d_model, kernel_size=5, stride=2, padding=2),
+                nn.GELU(),
+            )
+            self.up = nn.Sequential(nn.Conv1d(self.d_model, self.d_model, kernel_size=5, padding=2), nn.GELU())
+            self.skip = nn.Conv1d(half, self.d_model, kernel_size=1)
+            self.fuse = nn.Sequential(nn.Conv1d(self.d_model, self.d_model, kernel_size=3, padding=1), nn.GELU())
+
         layer = nn.TransformerEncoderLayer(
             d_model=self.d_model,
             nhead=nhead,
@@ -71,104 +143,66 @@ class FailureAwareEncoderTorch(nn.Module):
         )
         self.transformer = nn.TransformerEncoder(layer, num_layers=num_layers)
         self.norm = nn.LayerNorm(self.d_model)
-        self.m2_uncertainty_proj = nn.Sequential(
-            nn.Linear(self.n_leads, self.n_leads),
-            nn.Tanh(),
-        )
-        self.m2_uncertainty_norm = nn.LayerNorm(self.n_leads)
-        self.m2_uncertainty_gate = nn.Sequential(
-            nn.Linear(self.n_leads, self.n_leads),
-            nn.Sigmoid(),
-        )
-        self.m2_temporal_film_conv = nn.Sequential(
-            nn.Conv1d(self.n_leads, 64, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(64, self.d_model * 2, kernel_size=3, padding=1),
-        )
 
+    # -- conditioning map ------------------------------------------------------------------------
+    def _conditioning(self, stage5_inputs: Stage5Inputs, batch: bool) -> torch.Tensor:
+        u = stage5_inputs.uncertainty_outputs.uncertainty_maps
+        if not isinstance(u, torch.Tensor):
+            raise TypeError("FailureAwareEncoderTorch requires torch tensor contracts.")
+        parts = [u]
+        if self.reliability_conditioning:
+            r = stage5_inputs.uncertainty_outputs.reliability_lead
+            if not isinstance(r, torch.Tensor):
+                raise ValueError("reliability_conditioning=True requires Stage 4 reliability_lead (enable the reliability head).")
+            parts.append(r)
+        cond = torch.cat(parts, dim=-1)
+        return cond.unsqueeze(0) if (batch and cond.ndim == 2) else cond
+
+    def _apply_film(self, feats_btd: torch.Tensor, cond: torch.Tensor | None) -> torch.Tensor:
+        if self.model_variant != "m2" or not self.film_enabled or cond is None:
+            return feats_btd
+        return self.m2_film(feats_btd.transpose(1, 2), cond).transpose(1, 2)
+
+    # -- forward -------------------------------------------------------------------------------
     def encode(self, stage5_inputs: Stage5Inputs) -> tuple[Stage5Inputs, torch.Tensor]:
         x = stage5_inputs.ecg_tensor
-        u = stage5_inputs.uncertainty_outputs.uncertainty_maps
-        gamma = stage5_inputs.uncertainty_outputs.film_gamma
-        beta = stage5_inputs.uncertainty_outputs.film_beta
-        if (
-            not isinstance(x, torch.Tensor)
-            or not isinstance(u, torch.Tensor)
-            or not isinstance(gamma, torch.Tensor)
-            or not isinstance(beta, torch.Tensor)
-        ):
+        if not isinstance(x, torch.Tensor):
             raise TypeError("FailureAwareEncoderTorch requires torch tensor contracts.")
+        if x.ndim not in (2, 3):
+            raise ValueError(f"Stage 5 expected rank-2/3 tensor, got {tuple(x.shape)}")
+        unbatched = x.ndim == 2
+        xb = x.unsqueeze(0) if unbatched else x
 
+        cond = None
         if self.model_variant == "m2":
-            x_film = modulate_latent_embeddings(x, film_parameters={"gamma": gamma, "beta": beta})
-            if not isinstance(x_film, torch.Tensor):
-                raise TypeError("modulate_latent_embeddings returned non-torch output in torch path.")
-            # Stronger M2 conditioning: FiLM-modulated ECG + gated uncertainty residual.
-            # This preserves FiLM identity behavior while exposing richer Stage-4 context to Stage-5.
-            if u.ndim == 2:
-                u_batch = u.unsqueeze(0)
-            elif u.ndim == 3:
-                u_batch = u
-            else:
-                raise ValueError(f"Stage 5 expected uncertainty rank-2/3 tensor, got {tuple(u.shape)}")
-
-            u_res = self.m2_uncertainty_proj(u_batch)
-            u_res = self.m2_uncertainty_norm(u_res)
-
-            probs = stage5_inputs.uncertainty_outputs.corruption_probs
-            if not isinstance(probs, torch.Tensor):
-                raise TypeError("corruption_probs must be torch tensor in torch path.")
-            if probs.ndim == 1:
-                probs_batch = probs.unsqueeze(0)
-            elif probs.ndim == 2:
-                probs_batch = probs
-            else:
-                raise ValueError(f"Stage 5 expected corruption_probs rank-1/2, got {tuple(probs.shape)}")
-
-            gate = self.m2_uncertainty_gate(probs_batch).unsqueeze(1)
-            if gate.shape[0] != u_res.shape[0]:
-                raise ValueError(
-                    f"M2 gate batch mismatch: gate={tuple(gate.shape)} uncertainty={tuple(u_res.shape)}"
-                )
-
-            x_batch = x_film.unsqueeze(0) if x_film.ndim == 2 else x_film
-            x_enhanced = x_batch + gate * u_res
-            x_in = x_enhanced.squeeze(0) if x_film.ndim == 2 else x_enhanced
+            cond = self._conditioning(stage5_inputs, batch=True)
+            gate = self.m2_cond_gate(cond.mean(dim=1)).unsqueeze(1)  # (B, 1, 12) per-lead gate from the record summary
+            xb = xb + gate * self.m2_cond_norm(self.m2_cond_proj(cond))
         elif self.model_variant == "m1":
-            x_in = torch.cat([x, u.detach()], dim=-1)
-        else:
-            _ = gamma.detach()
-            _ = beta.detach()
-            _ = u.detach()
-            x_in = x
+            xb = torch.cat([xb, self._conditioning(stage5_inputs, batch=True).detach()], dim=-1)
+        if xb.shape[-1] != self.encoder_input_channels:
+            raise ValueError(f"Input channel mismatch: expected {self.encoder_input_channels}, got {xb.shape[-1]}")
 
-        if x_in.ndim == 2:
-            x_batch = x_in.unsqueeze(0)
-        elif x_in.ndim == 3:
-            x_batch = x_in
+        if self.backbone == "v1":
+            feats = self.temporal_conv(xb.transpose(1, 2)).transpose(1, 2)
+            feats = self._apply_film(feats, cond)
+            latent = self.norm(self.transformer(feats))
         else:
-            raise ValueError(f"Stage 5 expected rank-2/3 tensor, got {tuple(x_in.shape)}")
-        if x_batch.shape[-1] != self.encoder_input_channels:
-            raise ValueError(
-                f"Input channel mismatch in Stage 5 encoder: expected {self.encoder_input_channels}, got {x_batch.shape[-1]}"
-            )
+            latent = self._encode_v2(xb, cond)
+        return stage5_inputs, (latent.squeeze(0) if unbatched else latent)
 
-        # Conv1d expects (B, C, T), where C is lead/channel dimension.
-        feats = self.temporal_conv(x_batch.transpose(1, 2)).transpose(1, 2)
-        if self.model_variant == "m2":
-            if u_batch.shape[0] != feats.shape[0]:
-                raise ValueError(f"M2 temporal FiLM batch mismatch: u={tuple(u_batch.shape)} feats={tuple(feats.shape)}")
-            if u_batch.shape[1] != feats.shape[1]:
-                raise ValueError(f"M2 temporal FiLM time mismatch: u={tuple(u_batch.shape)} feats={tuple(feats.shape)}")
-            temp_out = self.m2_temporal_film_conv(u_batch.transpose(1, 2))
-            gamma_t, beta_t = torch.chunk(temp_out, chunks=2, dim=1)
-            feats_bct = feats.transpose(1, 2)
-            if gamma_t.shape != feats_bct.shape or beta_t.shape != feats_bct.shape:
-                raise ValueError(
-                    f"M2 temporal FiLM shape mismatch: gamma={tuple(gamma_t.shape)} beta={tuple(beta_t.shape)} feats={tuple(feats_bct.shape)}"
-                )
-            feats = (feats_bct * gamma_t + beta_t).transpose(1, 2)
-        latent_seq = self.norm(self.transformer(feats))
-        if x_in.ndim == 2:
-            latent_seq = latent_seq.squeeze(0)
-        return stage5_inputs, latent_seq
+    def _encode_v2(self, xb: torch.Tensor, cond: torch.Tensor | None) -> torch.Tensor:
+        t0 = xb.shape[1]
+        pad = (-t0) % DOWNSAMPLE
+        if pad:  # replicate-pad time so the 4x down/up path is exact; cropped at the end
+            xb = torch.cat([xb, xb[:, -1:, :].expand(-1, pad, -1)], dim=1)
+            if cond is not None:
+                cond = torch.cat([cond, cond[:, -1:, :].expand(-1, pad, -1)], dim=1)
+        full = self.stem(xb.transpose(1, 2))  # (B, d/2, T)
+        low = self.down(full).transpose(1, 2)  # (B, T/4, d)
+        low = self._apply_film(low, cond)
+        low = low + sinusoidal_positions(low.shape[1], self.d_model, low.device, low.dtype)[None]
+        low = self.transformer(low)
+        up = low.transpose(1, 2).repeat_interleave(DOWNSAMPLE, dim=2)  # nearest upsampling (deterministic)
+        merged = self.fuse(self.up(up) + self.skip(full))
+        return self.norm(merged.transpose(1, 2)[:, :t0, :])

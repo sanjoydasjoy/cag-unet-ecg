@@ -11,7 +11,7 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead
+from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
 from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs
 
 
@@ -20,19 +20,19 @@ class TestDeviceConsistency(unittest.TestCase):
     def test_cpu_cuda_consistency(self) -> None:
         torch.manual_seed(0)
         b, t, c, d = 1, 64, 12, 16
-        cpu_model = MultiTaskReconstructionHead(d_model=d, n_leads=c).eval()
-        cuda_model = MultiTaskReconstructionHead(d_model=d, n_leads=c).eval().cuda()
+        cpu_model = ArtifactAwareReconstructionHead(d_model=d, n_leads=c).eval()
+        cuda_model = ArtifactAwareReconstructionHead(d_model=d, n_leads=c).eval().cuda()
         cuda_model.load_state_dict(cpu_model.state_dict())
 
         stage3 = torch.randn(b, t, c)
         latent = torch.randn(b, t, d)
         stage4 = Stage4Outputs(
             uncertainty_maps=torch.abs(torch.randn(b, t, c)),
-            corruption_probs=torch.ones(c) / float(c),
-            epistemic_scores=torch.ones(c) * 0.1,
-            aleatoric_scores=torch.ones(c) * 0.1,
-            film_gamma=torch.ones(c),
-            film_beta=torch.zeros(c),
+            corruption_probs=torch.ones(b, c) / float(c),
+            epistemic_scores=torch.ones(b, c) * 0.1,
+            aleatoric_scores=torch.ones(b, c) * 0.1,
+            film_gamma=torch.ones(b, c),
+            film_beta=torch.zeros(b, c),
         )
 
         cpu_out = cpu_model(stage3, latent, stage4)["reconstructed_tensor"]

@@ -9,7 +9,9 @@ from typing import Any
 import torch
 
 from thesis_pipeline.config import load_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, split_by_official_folds
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
+from thesis_pipeline.data.splits import select_split_metadata
+from thesis_pipeline.training.trainer import batch_seed
 from thesis_pipeline.encoder.film_blocks import apply_film
 from thesis_pipeline.experiment.baff_batching import sample_batches
 from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead
@@ -93,9 +95,10 @@ def run_variant_diagnostic(
         clean_ecg=clean,
         stage6_model=trainer.model,
         mode=str(batch.get("mode", "baseline")),
-        seed=int(batch.get("seed", 0)),
+        seed=batch_seed(batch),
         stage2_config=batch.get("stage2_config"),
         enforce_contracts=True,
+        noise_split=str(batch["noise_split"]),
     )
     s4 = state.stage4_uncertainty_outputs
     x_np = state.stage3_preprocessed_tensor.detach()
@@ -224,7 +227,7 @@ def main() -> None:
     device = resolve_device(args.device)
 
     df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-    val_df = split_by_official_folds(df)["val"]
+    val_df = select_split_metadata(df, paths.splits_dir, "val")
     batches, _ = sample_batches(
         val_df,
         split_name="val",

@@ -12,7 +12,8 @@ from thesis_pipeline.config import load_config
 from thesis_pipeline.corruption.engine import default_config
 from thesis_pipeline.corruption.snr import compute_snr_db
 from thesis_pipeline.corruption_latent.engine import default_latent_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead, split_by_official_folds
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead
+from thesis_pipeline.data.splits import noise_split_for, select_split_metadata
 from thesis_pipeline.pipeline.stage2_ops import apply_stage2
 
 
@@ -44,7 +45,7 @@ def main() -> None:
 
     cfg, paths = load_config()
     df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-    splits = split_by_official_folds(df)
+    splits = {name: select_split_metadata(df, paths.splits_dir, name) for name in ("train", "val", "test")}
 
     out_dir = Path(args.out_root) / datetime.now().strftime("%Y%m%d_%H%M%S_protocol")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -82,6 +83,7 @@ def main() -> None:
                 noise_pools_dir=paths.noise_pools_dir,
                 mode="baseline",
                 seed=seed,
+                noise_split=noise_split_for(split_name),
                 stage2_config=baseline_cfg,
             )
             corr_lat, latent_state = apply_stage2(
@@ -90,6 +92,7 @@ def main() -> None:
                 noise_pools_dir=paths.noise_pools_dir,
                 mode="latent",
                 seed=seed,
+                noise_split=noise_split_for(split_name),
                 stage2_config=latent_cfg,
             )
             params = latent_state.get("params", {})

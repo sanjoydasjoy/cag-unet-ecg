@@ -14,10 +14,10 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from thesis_pipeline.data.ecg_dataset import PTBXLECGDataset, assert_raw_dataset_sample
-from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, MultiTaskReconstructionHead
-from thesis_pipeline.preprocess.anchored_normalize import (
-    anchored_per_sample_normalize,
-    invert_anchored_normalization,
+from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, ArtifactAwareReconstructionHead
+from thesis_pipeline.preprocess.robust_normalize import (
+    apply_stage3_reference_free,
+    invert_robust_normalization,
 )
 from thesis_pipeline.pipeline.tensor_layout import N_LEADS, N_SAMPLES_500HZ
 
@@ -59,18 +59,17 @@ class TestDatasetRawOnlyContract(unittest.TestCase):
         self.assertEqual(tuple(sample["clean_ecg"].shape), (N_SAMPLES_500HZ, N_LEADS))
 
 
-class TestAnchoredNormalizePreprocess(unittest.TestCase):
-    """Stage 3 math lives in preprocess/anchored_normalize (runtime path), not dataset."""
+class TestReferenceFreeNormalizePreprocess(unittest.TestCase):
+    """Stage 3 math lives in preprocess/robust_normalize (runtime path), not dataset."""
 
     def test_invertibility_time_lead_layout(self) -> None:
         shape = (N_SAMPLES_500HZ, N_LEADS)
         clean = np.random.default_rng(0).normal(0.0, 0.5, size=shape).astype(np.float32)
         corrupted = clean + 0.1
-        clean_norm, corrupted_norm, median_clean, scale = anchored_per_sample_normalize(clean, corrupted)
-        self.assertTrue(np.allclose(clean, invert_anchored_normalization(clean_norm, median_clean, scale), atol=1e-5))
-        self.assertTrue(
-            np.allclose(corrupted, invert_anchored_normalization(corrupted_norm, median_clean, scale), atol=1e-5)
-        )
+        st3 = apply_stage3_reference_free(corrupted, clean=clean)
+        offset, scale = st3["norm_median"], st3["norm_scale"]
+        self.assertTrue(np.allclose(clean, invert_robust_normalization(st3["clean_ecg_normalized"], offset, scale), atol=1e-5))
+        self.assertTrue(np.allclose(corrupted, invert_robust_normalization(st3["stage3_preprocessed"], offset, scale), atol=1e-5))
 
 
 class TestRuntimeGraphStage2Stage3Outputs(unittest.TestCase):
@@ -91,8 +90,8 @@ class TestRuntimeGraphStage2Stage3Outputs(unittest.TestCase):
             noise_pools_dir=paths.noise_pools_dir,
             device=device,
         )
-        model = MultiTaskReconstructionHead(d_model=128, n_leads=12).to(device)
-        clean = torch.randn(N_SAMPLES_500HZ, N_LEADS, dtype=torch.float32, device=device)
+        model = ArtifactAwareReconstructionHead(d_model=128, n_leads=12).to(device)
+        clean = torch.randn(1000, N_LEADS, dtype=torch.float32, device=device)  # 2 s keeps CPU attention small
 
         state = runtime.run_with_model(
             clean_ecg=clean,
@@ -101,6 +100,7 @@ class TestRuntimeGraphStage2Stage3Outputs(unittest.TestCase):
             seed=0,
             stage2_config=cfg.get("corruption", {}).get("baseline"),
             enforce_contracts=False,
+            noise_split="train",
         )
 
         self.assertIsNotNone(state.stage2_corrupted_tensor)

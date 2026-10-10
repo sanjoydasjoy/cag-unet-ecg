@@ -56,27 +56,27 @@ def read_json(path: Path) -> dict:
 
 
 def compute_generalization_gaps(df: pd.DataFrame) -> pd.DataFrame:
-    """Append per-train-arm RMSE gap: cross-domain minus in-domain."""
+    """Append per-train-arm RMSE (mV) gap: cross-domain minus in-domain."""
     gaps: list[dict[str, object]] = []
     for train_arm in ARMS:
         label = train_arm.capitalize()
         in_row = df[(df["train_arm"] == label) & (df["eval_arm"] == label)]
         if in_row.empty:
             continue
-        in_rmse = float(in_row["test_rmse"].iloc[0])
+        in_rmse = float(in_row["rmse_mv"].iloc[0])
         for eval_arm in ARMS:
             eval_label = eval_arm.capitalize()
             cross_row = df[(df["train_arm"] == label) & (df["eval_arm"] == eval_label)]
             if cross_row.empty:
                 continue
-            rmse = float(cross_row["test_rmse"].iloc[0])
+            rmse = float(cross_row["rmse_mv"].iloc[0])
             domain = str(cross_row["domain_shift"].iloc[0])
             gaps.append(
                 {
                     "train_arm": label,
                     "eval_arm": eval_label,
                     "domain_shift": domain,
-                    "test_rmse": rmse,
+                    "rmse_mv": rmse,
                     "rmse_gap_vs_in_domain": rmse - in_rmse if domain == "Cross-Domain" else 0.0,
                 }
             )
@@ -87,10 +87,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Run BAFF 2x2 train/eval corruption matrix")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--output-root", type=str, default=None, help="Defaults to outputs/baff_results/<timestamp>")
-    ap.add_argument("--epochs", type=int, default=2)
-    ap.add_argument("--batch-size", type=int, default=2)
-    ap.add_argument("--steps-per-epoch", type=int, default=3)
-    ap.add_argument("--eval-steps", type=int, default=10)
+    ap.add_argument("--epochs", type=int, default=10)
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--steps-per-epoch", type=int, default=0, help="0 = full clean_train epoch")
+    ap.add_argument("--eval-steps", type=int, default=0, help="0 = whole eval split")
+    ap.add_argument("--max-val-batches", type=int, default=0, help="Cap training-time validation batches (0 = all)")
     ap.add_argument("--fs", type=int, default=500)
     ap.add_argument("--device", type=str, default="auto")
     ap.add_argument("--model-variant", choices=["m0", "m1", "m2"], default="m2")
@@ -104,6 +105,7 @@ def main() -> None:
         args.epochs = 1
         args.steps_per_epoch = 2
         args.eval_steps = 2
+        args.max_val_batches = 2
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = Path(args.output_root) if args.output_root else PROJECT_ROOT / "outputs" / "baff_results" / timestamp
@@ -126,6 +128,8 @@ def main() -> None:
         str(args.batch_size),
         "--steps-per-epoch",
         str(args.steps_per_epoch),
+        "--max-val-batches",
+        str(args.max_val_batches),
         "--device",
         str(args.device),
         "--model-variant",
@@ -154,6 +158,8 @@ def main() -> None:
                 str(ckpt_dir),
                 "--run-id",
                 f"baff_train_{train_arm}",
+                "--output-dir",
+                str(output_dir / "runs"),
                 "--metrics-json",
                 str(train_metrics_json),
             ]
@@ -214,11 +220,10 @@ def main() -> None:
                     "train_arm": train_arm.capitalize(),
                     "eval_arm": eval_arm.capitalize(),
                     "domain_shift": "In-Domain" if train_arm == eval_arm else "Cross-Domain",
-                    "test_rmse": m.get("test_rmse"),
-                    "test_corr": m.get("test_corr"),
-                    "test_pcc": m.get("test_pcc"),
-                    "test_prd": m.get("test_prd"),
-                    "test_loss_total": m.get("test_loss_total"),
+                    "rmse_mv": m.get("rmse_mv"),
+                    "pcc": m.get("pcc"),
+                    "prd": m.get("prd"),
+                    "loss_total": m.get("loss_total"),
                     "split": m.get("split"),
                     "base_seed": m.get("base_seed"),
                     "checkpoint": m.get("checkpoint"),
@@ -268,7 +273,7 @@ def main() -> None:
             for _, row in sub.iterrows():
                 print(
                     f"  {label} -> {row['eval_arm']}: "
-                    f"+{float(row['rmse_gap_vs_in_domain']):.6f} RMSE vs in-domain"
+                    f"{float(row['rmse_gap_vs_in_domain']):+.6f} mV RMSE vs in-domain"
                 )
     print(f"\n[SUCCESS] matrix={csv_path}")
     print(f"[SUCCESS] gaps={gap_csv}")

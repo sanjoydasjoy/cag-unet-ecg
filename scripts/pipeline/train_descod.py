@@ -26,9 +26,11 @@ from torch.utils.data import DataLoader, TensorDataset
 from sota_baselines.descod_ecg.model_wrapper import build_descod_ddpm
 from sota_baselines.training_data import generate_segment_dataset
 from thesis_pipeline.config import load_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, split_by_official_folds
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
+from thesis_pipeline.data.splits import select_split_metadata
 from thesis_pipeline.experiment.baff_batching import sample_batches
 from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch
+from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings
 from thesis_pipeline.training.device import apply_determinism, resolve_device
 
 _DEFAULT_VENDOR = Path(__file__).resolve().parents[2] / "src" / "sota_baselines" / "descod_ecg" / "_vendor"
@@ -36,8 +38,7 @@ _DEFAULT_VENDOR = Path(__file__).resolve().parents[2] / "src" / "sota_baselines"
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Retrain DeScoD DDPM on Stage-2 corruption")
-    ap.add_argument("--mode", choices=["baseline", "latent"], required=True)
-    ap.add_argument("--split", choices=["train", "val"], default="train")
+    ap.add_argument("--mode", choices=["baseline", "latent", "dipole", "electrode"], required=True)
     ap.add_argument("--fs", type=int, default=500)
     ap.add_argument("--batch-size", type=int, default=8, help="PTB-XL records per sampling step")
     ap.add_argument("--steps", type=int, default=200, help="Sampling steps (data generation)")
@@ -60,21 +61,20 @@ def main() -> None:
     device = resolve_device(args.device)
     cfg, paths = load_config()
     df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-    splits = split_by_official_folds(df)
-    train_df = splits[str(args.split)]
-    val_df = splits["val"] if str(args.split) != "val" else splits["train"]
-    if train_df.empty:
-        raise SystemExit(f"Split '{args.split}' is empty")
-    if val_df.empty:
-        raise SystemExit("Validation split is empty")
+    train_df = select_split_metadata(df, paths.splits_dir, "train")
+    val_df = select_split_metadata(df, paths.splits_dir, "val")
 
     runtime_graph = FailureAwarePhysioPipelineTorch(
-        fs_hz=float(args.fs), noise_pools_dir=paths.noise_pools_dir, device=device, model_variant="m2"
+        fs_hz=float(args.fs),
+        noise_pools_dir=paths.noise_pools_dir,
+        device=device,
+        model_variant="m2",
+        settings=RuntimeSettings.from_config(cfg),
     )
     stage2_config = cfg.get("corruption", {}).get(str(args.mode), None)
     batches, _ = sample_batches(
         train_df,
-        split_name=str(args.split),
+        split_name="train",
         ptbxl_root=paths.ptbxl_root,
         fs=int(args.fs),
         batch_size=int(args.batch_size),
@@ -163,7 +163,7 @@ def main() -> None:
     manifest = {
         "run_id": args.run_id,
         "mode": str(args.mode),
-        "split": str(args.split),
+        "split": "clean_train",
         "final_checkpoint": str(out_path.resolve()),
         "best_checkpoint": str(best_path.resolve()),
         "best_val_loss": float(best_val_loss),

@@ -26,6 +26,10 @@ class CorruptionUncertaintyEstimator:
     # Populated on-demand when MC model is active and a clean target is provided.
     last_scout_loss: torch.Tensor | None = field(default=None, init=False, repr=False, compare=False)
     last_rough_prediction: torch.Tensor | None = field(default=None, init=False, repr=False, compare=False)
+    # (lead_logits, electrode_logits) from the reliability head, or None when the head is disabled.
+    last_reliability_logits: tuple[torch.Tensor, torch.Tensor] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def estimate(
         self,
@@ -38,6 +42,8 @@ class CorruptionUncertaintyEstimator:
         # Default: no supervised scout loss unless we can compute it.
         object.__setattr__(self, "last_scout_loss", None)
         object.__setattr__(self, "last_rough_prediction", None)
+        object.__setattr__(self, "last_reliability_logits", None)
+        reliability_lead = reliability_electrode = None
 
         if self.mc_model is not None:
             if not isinstance(stage3_preprocessed, torch.Tensor):
@@ -57,6 +63,14 @@ class CorruptionUncertaintyEstimator:
                 normalize="instance_mean",
             )
             uncertainty_maps = mc_out.uncertainty_map[0] if squeeze_back else mc_out.uncertainty_map
+            if mc_out.reliability_lead_logits is not None:
+                lead_logits = mc_out.reliability_lead_logits[0] if squeeze_back else mc_out.reliability_lead_logits
+                electrode_logits = (
+                    mc_out.reliability_electrode_logits[0] if squeeze_back else mc_out.reliability_electrode_logits
+                )
+                object.__setattr__(self, "last_reliability_logits", (lead_logits, electrode_logits))
+                reliability_lead = torch.sigmoid(lead_logits)
+                reliability_electrode = torch.sigmoid(electrode_logits)
 
             # Optional supervised scout loss against clean_ecg_normalized (same Stage 3 normalization).
             if clean_ecg_normalized is not None:
@@ -93,4 +107,6 @@ class CorruptionUncertaintyEstimator:
             aleatoric_scores=aleatoric_scores,
             film_gamma=film_parameters["gamma"],
             film_beta=film_parameters["beta"],
+            reliability_lead=reliability_lead,
+            reliability_electrode=reliability_electrode,
         )

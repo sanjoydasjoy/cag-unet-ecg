@@ -4,13 +4,14 @@ All registered baselines are real and runnable:
   * ``bandpass`` : classical SciPy Butterworth (no training).
   * ``descod``   : official vendored DeScoD-ECG (shipped or retrained weights).
   * ``cbam_dae`` : faithful PyTorch port of AttentionSkipDAE2 (trained weights).
+  * ``unet12``   : multi-lead 1D U-Net control baseline (trained with scripts/pipeline/train_unet12.py).
 """
 
 from __future__ import annotations
 
 from .base import ECGDenoiserBaseline
 
-BASELINE_MODEL_TYPES = ("descod", "cbam_dae", "bandpass")
+BASELINE_MODEL_TYPES = ("descod", "cbam_dae", "bandpass", "unet12")
 
 
 def build_baseline(
@@ -59,4 +60,8 @@ def build_baseline(
             io_fs_hz=fs_hz,
             deviations=extra_deviations,
         )
+    if mt == "unet12":
+        from .unet12.model_wrapper import Unet12Denoiser
+
+        return Unet12Denoiser(weights_path=weights_path, device=device, deviations=extra_deviations)
     raise ValueError(f"Unknown baseline model_type: {model_type!r}. Expected one of {BASELINE_MODEL_TYPES}.")

@@ -20,6 +20,7 @@ class LatentCorruptionEngine:
     fs_hz: float
     noise_pools_dir: Path
     rng: np.random.Generator
+    noise_split: str
     structural_length: int = 200
 
     def __post_init__(self) -> None:
@@ -29,7 +30,7 @@ class LatentCorruptionEngine:
             raise ValueError("structural_length must be > 0")
 
     def build(self) -> tuple[LatentStateSampler, ConditionMapper, LatentCorruptionMixer]:
-        sampler = NSTDBNoiseSampler(self.noise_pools_dir, fs_hz=self.fs_hz, rng=self.rng)
+        sampler = NSTDBNoiseSampler(self.noise_pools_dir, fs_hz=self.fs_hz, noise_split=self.noise_split, rng=self.rng)
         state_sampler = LatentStateSampler(self.rng)
         mapper = ConditionMapper()
         mixer = LatentCorruptionMixer(sampler=sampler, rng=self.rng)

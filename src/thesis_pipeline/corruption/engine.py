@@ -23,13 +23,14 @@ class CorruptionEngine:
     fs_hz: float
     noise_pools_dir: Path
     rng: np.random.Generator
+    noise_split: str
 
     def __post_init__(self) -> None:
         if self.fs_hz <= 0:
             raise ValueError("fs_hz must be > 0")
 
     def build_mixer(self) -> CorruptionMixer:
-        sampler = NSTDBNoiseSampler(self.noise_pools_dir, fs_hz=self.fs_hz, rng=self.rng)
+        sampler = NSTDBNoiseSampler(self.noise_pools_dir, fs_hz=self.fs_hz, noise_split=self.noise_split, rng=self.rng)
         return CorruptionMixer(sampler=sampler, rng=self.rng)
 
     def apply(self, ecg: np.ndarray, config: dict[str, Any]) -> np.ndarray:

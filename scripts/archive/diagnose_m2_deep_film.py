@@ -10,7 +10,9 @@ from typing import Any
 import torch
 
 from thesis_pipeline.config import load_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, split_by_official_folds
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
+from thesis_pipeline.data.splits import select_split_metadata
+from thesis_pipeline.training.trainer import batch_seed
 from thesis_pipeline.experiment.baff_batching import sample_batches
 from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead, _stage7_losses_torch
 from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
@@ -84,7 +86,7 @@ def _top_grad_norms(module: torch.nn.Module, top_k: int = 8) -> list[dict[str, f
 def _resolve_batch(*, fs: int, batch_size: int, seed: int, mode: str, device: torch.device) -> tuple[torch.Tensor, dict[str, Any]]:
     cfg, paths = load_config()
     df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-    val_df = split_by_official_folds(df)["val"]
+    val_df = select_split_metadata(df, paths.splits_dir, "val")
     batches, _seed_records = sample_batches(
         val_df,
         split_name="val",
@@ -135,8 +137,9 @@ def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     clean_raw, stage2_c, clean_norm, stage3_x, _med, _scl = trainer.runtime_graph._stage2_stage3(
         clean=clean,
         mode=str(batch.get("mode", "baseline")),
-        seed=int(batch.get("seed", args.seed)),
+        seed=batch_seed(batch),
         stage2_config=batch.get("stage2_config"),
+        noise_split=str(batch["noise_split"]),
     )
     crop_t = int(args.crop_t) if args.crop_t and int(args.crop_t) > 0 else None
 
@@ -171,6 +174,7 @@ def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
         reconstruction_outputs=recon,
         latent=latent,
         loss_stage4_scout=trainer.runtime_graph.stage4_estimator.last_scout_loss,
+        weights=trainer.runtime_graph.settings.loss_weights,
     )
 
     trainer.runtime_graph.stage4_model.zero_grad(set_to_none=True)

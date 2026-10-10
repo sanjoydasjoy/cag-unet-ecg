@@ -12,7 +12,7 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead
+from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
 from thesis_pipeline.encoder.adaptive_conditioning import FailureAwareEncoderTorch
 from thesis_pipeline.training.checkpointing import load_checkpoint, save_checkpoint
 from models.stage4_uncertainty import Stage4MCUncertaintyEstimator
@@ -20,7 +20,7 @@ from models.stage4_uncertainty import Stage4MCUncertaintyEstimator
 
 class TestCheckpointingEquivalence(unittest.TestCase):
     def test_save_load_roundtrip(self) -> None:
-        model = MultiTaskReconstructionHead(d_model=16, n_leads=12)
+        model = ArtifactAwareReconstructionHead(d_model=16, n_leads=12)
         encoder = FailureAwareEncoderTorch(n_leads=12, d_model=16, nhead=4, num_layers=1)
         stage4 = Stage4MCUncertaintyEstimator(n_leads=12)
         optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
@@ -41,7 +41,7 @@ class TestCheckpointingEquivalence(unittest.TestCase):
                 seed_manifest=seed_manifest,
                 config_snapshot=config_snapshot,
             )
-            model2 = MultiTaskReconstructionHead(d_model=16, n_leads=12)
+            model2 = ArtifactAwareReconstructionHead(d_model=16, n_leads=12)
             encoder2 = FailureAwareEncoderTorch(n_leads=12, d_model=16, nhead=4, num_layers=1)
             stage42 = Stage4MCUncertaintyEstimator(n_leads=12)
             optimizer2 = torch.optim.AdamW(model2.parameters(), lr=1e-3)

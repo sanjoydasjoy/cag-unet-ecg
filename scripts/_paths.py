@@ -14,4 +14,4 @@ DIAGNOSTICS_DIR = SCRIPTS_DIR / "diagnostics"
 
 TRAIN_SCRIPT = PIPELINE_DIR / "train_stage2_to_stage7.py"
 EVAL_SCRIPT = PIPELINE_DIR / "eval_stage2_to_stage7.py"
-REPLAY_SCRIPT = PIPELINE_DIR / "replay_stage2_to_stage7.py"
+INFER_REAL_SCRIPT = PIPELINE_DIR / "infer_real.py"

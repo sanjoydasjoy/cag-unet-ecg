@@ -59,7 +59,7 @@ def summarize_epoch_metrics(csv_path: Path) -> dict[str, Any]:
     def col(name: str) -> list[float]:
         return [float(r[name]) for r in rows]
 
-    val_rmse = col("val_rmse")
+    val_rmse = col("val_rmse_mv")
     val_pcc = col("val_pcc")
     val_prd = col("val_prd")
     last = rows[-1]
@@ -70,13 +70,13 @@ def summarize_epoch_metrics(csv_path: Path) -> dict[str, Any]:
 
     return {
         "epochs_completed": len(rows),
-        "best_val_rmse": min(val_rmse),
+        "best_val_rmse_mv": min(val_rmse),
         "best_val_pcc": max(val_pcc),
         "best_val_prd": min(val_prd),
         "best_val_rmse_epoch": best_rmse_epoch,
         "best_val_pcc_epoch": best_pcc_epoch,
         "best_val_prd_epoch": best_prd_epoch,
-        "final_val_rmse": float(last["val_rmse"]),
+        "final_val_rmse_mv": float(last["val_rmse_mv"]),
         "final_val_pcc": float(last["val_pcc"]),
         "final_val_prd": float(last["val_prd"]),
         "final_train_loss_total": float(last["train_loss_total"]),
@@ -88,14 +88,14 @@ def summarize_epoch_metrics(csv_path: Path) -> dict[str, Any]:
 def build_summary_row(variant: str, summary: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
     return {
         "model_variant": variant,
-        "encoder_input_channels": manifest.get("config_snapshot", {}).get("encoder_input_channels"),
+        "best_epoch": manifest.get("best_epoch"),
         "best_epoch_val_rmse": summary["best_val_rmse_epoch"],
-        "best_val_rmse": summary["best_val_rmse"],
+        "best_val_rmse_mv": summary["best_val_rmse_mv"],
         "best_val_pcc": summary["best_val_pcc"],
         "best_val_prd": summary["best_val_prd"],
         "best_epoch_val_pcc": summary["best_val_pcc_epoch"],
         "best_epoch_val_prd": summary["best_val_prd_epoch"],
-        "final_val_rmse": summary["final_val_rmse"],
+        "final_val_rmse_mv": summary["final_val_rmse_mv"],
         "final_val_pcc": summary["final_val_pcc"],
         "final_val_prd": summary["final_val_prd"],
         "final_train_loss_total": summary["final_train_loss_total"],
@@ -108,10 +108,11 @@ def build_summary_row(variant: str, summary: dict[str, Any], manifest: dict[str,
 def main() -> None:
     ap = argparse.ArgumentParser(description="M0/M1/M2 convergence experiment (baseline arm)")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--mode", choices=["baseline", "latent"], default="baseline")
-    ap.add_argument("--epochs", type=int, default=15)
-    ap.add_argument("--batch-size", type=int, default=2)
-    ap.add_argument("--steps-per-epoch", type=int, default=50)
+    ap.add_argument("--mode", choices=["baseline", "latent", "dipole", "electrode"], default="baseline")
+    ap.add_argument("--epochs", type=int, default=10)
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--steps-per-epoch", type=int, default=0, help="0 = full clean_train epoch")
+    ap.add_argument("--max-val-batches", type=int, default=0, help="Cap validation batches (0 = all)")
     ap.add_argument("--fs", type=int, default=500)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--weight-decay", type=float, default=1e-4)
@@ -119,7 +120,6 @@ def main() -> None:
     ap.add_argument("--scheduler-gamma", type=float, default=0.98)
     ap.add_argument("--grad-clip-norm", type=float, default=1.0)
     ap.add_argument("--device", type=str, default="auto")
-    ap.add_argument("--full-dataset-epoch", action="store_true", help="Use full DataLoader traversal in train script")
     ap.add_argument("--output-root", type=str, default=None)
     ap.add_argument("--smoke", action="store_true", help="1 epoch, 2 steps per variant")
     ap.add_argument("--dry-run", action="store_true")
@@ -129,6 +129,7 @@ def main() -> None:
     if args.smoke:
         args.epochs = 1
         args.steps_per_epoch = 2
+        args.max_val_batches = 2
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = (
@@ -140,7 +141,6 @@ def main() -> None:
     ckpt_root = output_dir / "checkpoints"
     summary_dir = output_dir / "summary"
     summary_dir.mkdir(parents=True, exist_ok=True)
-    metrics_layout = PROJECT_ROOT / "outputs" / "stage2" / "metrics"
 
     python = sys.executable
     train_common = [
@@ -158,6 +158,8 @@ def main() -> None:
         str(args.batch_size),
         "--steps-per-epoch",
         str(args.steps_per_epoch),
+        "--max-val-batches",
+        str(args.max_val_batches),
         "--lr",
         str(args.lr),
         "--weight-decay",
@@ -171,8 +173,6 @@ def main() -> None:
         "--device",
         str(args.device),
     ]
-    if args.full_dataset_epoch:
-        train_common.append("--full-dataset-epoch")
 
     print("=" * 60)
     print(" CONVERGENCE — M0 / M1 / M2 (identical conditions) ")
@@ -191,7 +191,6 @@ def main() -> None:
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         train_metrics_json = output_dir / "metrics" / f"train_{variant}.json"
         train_metrics_json.parent.mkdir(parents=True, exist_ok=True)
-        epoch_csv = metrics_layout / f"{run_id}_epoch_metrics.csv"
 
         if not args.skip_train:
             train_cmd = [
@@ -200,6 +199,8 @@ def main() -> None:
                 variant,
                 "--run-id",
                 run_id,
+                "--output-dir",
+                str(output_dir / "runs"),
                 "--checkpoint-dir",
                 str(ckpt_dir),
                 "--metrics-json",
@@ -213,7 +214,7 @@ def main() -> None:
 
         manifest_path = ckpt_dir / "run_manifest.json"
         manifest = read_json(manifest_path)
-        summary = summarize_epoch_metrics(epoch_csv)
+        summary = summarize_epoch_metrics(Path(manifest["metrics_csv"]))
         row = build_summary_row(variant, summary, manifest)
         variant_summaries.append(row)
 
@@ -246,10 +247,10 @@ def main() -> None:
 
     display_cols = [
         "model_variant",
-        "best_val_rmse",
+        "best_val_rmse_mv",
         "best_val_pcc",
         "best_val_prd",
-        "final_val_rmse",
+        "final_val_rmse_mv",
         "final_val_pcc",
         "final_val_prd",
     ]

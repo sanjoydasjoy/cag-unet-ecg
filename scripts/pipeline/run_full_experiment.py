@@ -43,7 +43,7 @@ def main() -> None:
     ap.add_argument("--model", choices=list(MODELS), default="m2")
     ap.add_argument("--split", choices=["train", "val", "test"], default="test")
     ap.add_argument("--run-all", action="store_true")
-    ap.add_argument("--mode", choices=["baseline", "latent"], default="baseline")
+    ap.add_argument("--mode", choices=["baseline", "latent", "dipole", "electrode"], default="baseline")
     ap.add_argument("--fs", type=int, default=500)
     ap.add_argument("--device", type=str, default="auto")
     ap.add_argument("--seed", type=int, default=42)

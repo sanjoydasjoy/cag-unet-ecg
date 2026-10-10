@@ -1,39 +1,45 @@
-"""Count Stage 4+5+6 parameters for M0/M1/M2."""
+"""Count Stage 4 + 5 + 6 parameters for every model variant, backbone, width and reliability setting.
+
+Only modules a variant actually uses are built, so these counts are the real capacities.
+
+Usage (from ecg_thesis/):  python scripts/diagnostics/count_model_params.py
+"""
+
 from __future__ import annotations
 
+import dataclasses
+import sys
 from pathlib import Path
 
-from thesis_pipeline.pipeline.runtime_graph import MultiTaskReconstructionHead
-from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+_SRC = Path(__file__).resolve().parents[2] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+import torch  # noqa: E402
+
+from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, build_reconstruction_head  # noqa: E402
+from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings  # noqa: E402
 
 
-def count_params(*modules) -> int:
-    return sum(p.numel() for m in modules for p in m.parameters())
+def count(module: torch.nn.Module) -> int:
+    return sum(p.numel() for p in module.parameters())
 
 
 def main() -> None:
-    s6 = MultiTaskReconstructionHead(d_model=128, n_leads=12)
-    s6_n = count_params(s6)
-
-    print(f"{'Variant':<8} {'Stage4':>10} {'Stage5':>10} {'Stage6':>10} {'Total':>10}")
-    rows = []
-    for v in ("m0", "m1", "m2"):
-        trainer = Stage2ToStage7Trainer.build(
-            model=s6,
-            optimizer=None,
-            scheduler=None,
-            fs_hz=500.0,
-            noise_pools_dir=Path("data/noise_pools"),
-            device="cpu",
-            model_variant=v,
-        )
-        s4_n = count_params(trainer.runtime_graph.stage4_model)
-        s5_n = count_params(trainer.runtime_graph.encoder)
-        total = s4_n + s5_n + s6_n
-        rows.append((v, s4_n, s5_n, total))
-        print(f"{v.upper():<8} {s4_n/1e6:>9.3f}M {s5_n/1e6:>9.3f}M {s6_n/1e6:>9.3f}M {total/1e6:>9.3f}M")
-
-    print(f"\nM1−M0 encoder: {(rows[1][2]-rows[0][2])/1e3:.1f}K | M2−M0 encoder: {(rows[2][2]-rows[0][2])/1e3:.1f}K")
+    print(f"{'backbone':<8} {'width':>5} {'rel':>4} {'variant':<7} {'Stage4':>9} {'Stage5':>9} {'Stage6':>8} {'Total':>9}")
+    for backbone in ("v1", "v2"):
+        for width in (128, 192, 256):
+            for rel in (False, True):
+                settings = dataclasses.replace(RuntimeSettings(), backbone=backbone, d_model=width, reliability_head=rel)
+                for variant in ("m0", "m1", "m2"):
+                    graph = FailureAwarePhysioPipelineTorch(
+                        fs_hz=500.0, noise_pools_dir=Path("data/noise_pools"), device=torch.device("cpu"),
+                        model_variant=variant, settings=settings,
+                    )
+                    head = build_reconstruction_head(settings, variant)
+                    s4, s5, s6 = count(graph.stage4_model), count(graph.encoder), count(head)
+                    print(f"{backbone:<8} {width:>5} {str(rel)[0]:>4} {variant.upper():<7} "
+                          f"{s4/1e3:>8.1f}K {s5/1e3:>8.1f}K {s6/1e3:>7.1f}K {(s4+s5+s6)/1e3:>8.1f}K")
 
 
 if __name__ == "__main__":

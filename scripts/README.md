@@ -1,120 +1,46 @@
 # Scripts
 
-Runnable scripts are grouped by purpose. Set `PYTHONPATH=src` (or `ecg_thesis/src` on Kaggle) before running.
+Run from `ecg_thesis/`. Scripts add `src/` to the path themselves; `PYTHONPATH=src` also works.
 
 ```
 scripts/
-  pipeline/       train, eval, replay, noise-pool prep
-  experiments/    BAFF, convergence, checkpoint ablations
-  diagnostics/    FiLM audits, param counts
-  figures/        thesis diagram and figure generators
-  data/           PTB-XL integrity checks and metadata inspection
-  setup/          SNR/PSD validation, corruption viz, Stage-2 protocol
-  archive/        one-off demos and superseded dev tools
+  data/         build_split_manifests (one-time), check_ptbxl_integrity, inspect_ptbxl_metadata
+  pipeline/     train, eval, infer_real, export_reconstructed_ecg, baseline training, downstream classification
+  experiments/  BAFF matrix, M0/M1/M2 convergence runner, M2 checkpoint ablations
+  diagnostics/  FiLM audits, parameter counts
+  setup/        noise-pool / corruption validation, Kaggle bundle builder
+  figures/      thesis diagram generators
+  archive/      superseded one-off tools
 ```
 
----
+## Core commands
 
-## pipeline/ — core Stages 2–7
+| Task | Command |
+|------|---------|
+| Build frozen splits (once; refuses to overwrite) | `python scripts/data/build_split_manifests.py` |
+| Train | `python -u scripts/pipeline/train_stage2_to_stage7.py --model-variant m2 --mode electrode --reliability-head --epochs 10 --batch-size 8 --num-workers 2 --amp --run-id m2_electrode_s0` (add `--backbone v2 --d-model 192` for other candidates) |
+| Resume | same command plus `--resume outputs/runs/m2_electrode_s0/last_model.pt` |
+| Evaluate (synthetic noise, whole split) | `python -u scripts/pipeline/eval_stage2_to_stage7.py --checkpoint <best_model.pt> --mode baseline --split test --metrics-output <json>` |
+| Evaluate a baseline | `... eval_stage2_to_stage7.py --model-type bandpass --mode baseline --split test --metrics-output <json>` |
+| Real recordings (no clean reference) | `python -u scripts/pipeline/infer_real.py --checkpoint <best_model.pt> [--split realnoise_test]` |
+| Export mV signals for downstream tasks | `python -u scripts/pipeline/export_reconstructed_ecg.py --model-type m2 --checkpoint <best_model.pt> --mode baseline --split test --output-dir <dir>` |
+| Train baselines | `train_cbam_dae.py`, `train_descod.py`, `train_unet12.py` (multi-lead control; same protocol as the proposed model) |
+| Model selection (before any test) | `python -u scripts/experiments/run_model_selection.py --epochs 3 --batch-size 8 --amp` |
+| Real model sizes | `python scripts/diagnostics/count_model_params.py` |
+| Simulator tuning (realnoise_dev only) | `tune_simulator_on_dev.py`, `validate_simulator_realism.py`, `estimate_real_noise_level.py` |
+| Severity tables | `python scripts/setup/calibrate_severity.py` (legacy) / `--wide` |
+| Cross-noise (BAFF) matrix | `python scripts/experiments/run_baff_matrix.py --smoke` |
+| M0/M1/M2 comparison | `python scripts/experiments/run_convergence_m0_m1_m2.py --smoke` |
+| Kaggle upload | `python scripts/setup/build_kaggle_bundle.py` |
 
-| Script | Use |
-|--------|-----|
-| `train_stage2_to_stage7.py` | **Main training** (M0/M1/M2) |
-| `eval_stage2_to_stage7.py` | **Eval checkpoint** (+ ablation flags) |
-| `replay_stage2_to_stage7.py` | Replay checkpoint through pipeline |
-| `prepare_nstdb_noise_pools.py` | One-time: build NSTDB noise pools |
+Training outputs go to `outputs/runs/<run_id>/`: `run_config.json`, `epoch_metrics.csv`, `best_model.pt`,
+`last_model.pt`, `run_summary.json`, `train.log`.
 
-```powershell
-python -u scripts/pipeline/train_stage2_to_stage7.py --model-variant m2 ...
-python -u scripts/pipeline/eval_stage2_to_stage7.py --checkpoint ... --metrics-output ...
-```
+`--smoke` on a runner (and small `--steps-per-epoch` / `--max-val-batches` on the training script)
+are pipeline checks only; their metrics are meaningless.
 
----
+## Notes
 
-## experiments/ — model comparisons
-
-| Script | Use |
-|--------|-----|
-| `run_baff_matrix.py` | BAFF 2×2 train/eval matrix |
-| `run_convergence_m0_m1_m2.py` | Train M0, M1, M2 sequentially |
-| `run_m2_checkpoint_ablation_eval.py` | Eval ablations on one M2 checkpoint |
-
----
-
-## diagnostics/ — debugging only
-
-| Script | Use |
-|--------|-----|
-| `diagnose_film_activation.py` | M0 vs M2 FiLM on one batch |
-| `diagnose_m2_deep_film.py` | One-pass gradient / FiLM health |
-| `count_model_params.py` | Parameter counts M0/M1/M2 |
-
----
-
-## figures/ — thesis diagrams (paper submission)
-
-| Script | Use |
-|--------|-----|
-| `generate_stage2_thesis_figures.py` | Stage 2 corruption / PSD thesis figures |
-| `generate_stage3_math_diagram.py` | Stage 3 anchored normalization math diagram |
-| `generate_stage3_q1_diagram.py` | Stage 3 Q1 conceptual diagram |
-| `generate_stage4_diagram.py` | Stage 4 uncertainty architecture diagram |
-| `generate_stage4_conceptual_flow_diagram.py` | Stage 4 conceptual flow |
-| `generate_stage4_forward_flow_diagram.py` | Stage 4 forward-pass flow |
-
-```powershell
-python -u scripts/figures/generate_stage2_thesis_figures.py
-python -u scripts/figures/generate_stage4_diagram.py
-```
-
----
-
-## data/ — PTB-XL dataset checks
-
-| Script | Use |
-|--------|-----|
-| `check_ptbxl_integrity.py` | Verify PTB-XL file/metadata consistency |
-| `inspect_ptbxl_metadata.py` | Explore PTB-XL metadata columns and counts |
-
-```powershell
-python -u scripts/data/check_ptbxl_integrity.py
-python -u scripts/data/inspect_ptbxl_metadata.py
-```
-
----
-
-## setup/ — corruption validation and Stage-2 protocol
-
-| Script | Use |
-|--------|-----|
-| `validate_snr.py` | SNR validation for corruption pipeline |
-| `validate_psd.py` | PSD validation for corruption pipeline |
-| `visualize_corruption.py` | Overlay plots for corruption types |
-| `analyze_snr_correlation.py` | SNR vs metric correlation analysis |
-| `init_stage2_experiment_layout.py` | Initialize Stage-2 experiment folder layout |
-| `run_stage2_protocol.py` | Run Stage-2-only protocol |
-
----
-
-## archive/ — superseded / demo scripts
-
-| Script | Use |
-|--------|-----|
-| `run_connected_pipeline_demo.py` | End-to-end connected pipeline demo |
-| `contract_violation_test_suite.py` | Tensor contract violation tests |
-| `probe_m1_stability.py` | M1 stability probe |
-| `diagnose_variant_equivalence.py` | M0/M1/M2 variant equivalence audit |
-
----
-
-## Kaggle path update
-
-Use the nested paths in notebooks:
-
-```python
-!python -u scripts/pipeline/train_stage2_to_stage7.py ...
-!python -u scripts/pipeline/eval_stage2_to_stage7.py ...
-!python -u scripts/experiments/run_m2_checkpoint_ablation_eval.py ...
-!python -u scripts/figures/generate_stage2_thesis_figures.py ...
-!python -u scripts/data/inspect_ptbxl_metadata.py ...
-```
+- Metrics named `*_mv` are in millivolts after inverting Stage 3; they are the numbers to report.
+- Evaluation corruption is fixed per record (same seed for any batch size), so models and baselines see identical inputs.
+- Checkpoints from before the research lock (contract < v3) cannot be loaded; they used clean-anchored normalization.

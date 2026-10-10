@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ class Paths:
     data_dir: Path
     outputs_dir: Path
     noise_pools_dir: Path
+    splits_dir: Path
     ptbxl_root: Path
     ptbxl_database_csv: Path
     ptbxl_scp_csv: Path
@@ -33,15 +35,19 @@ def resolve_paths(config: dict[str, Any], project_root: Path) -> Paths:
     data_dir = project_root / Path(project.get("data_dir", "data"))
     outputs_dir = project_root / Path(project.get("outputs_dir", "outputs"))
     noise_pools_dir = project_root / Path(project.get("noise_pools_dir", "data/noise_pools"))
+    splits_dir = project_root / Path(project.get("splits_dir", "data/splits"))
 
     ptbxl = config.get("datasets", {}).get("ptbxl", {})
-    ptbxl_root = project_root / Path(ptbxl["root"])
+    # THESIS_PTBXL_ROOT lets Kaggle/CI point at PTB-XL without editing the config.
+    env_root = os.environ.get("THESIS_PTBXL_ROOT")
+    ptbxl_root = Path(env_root) if env_root else project_root / Path(ptbxl["root"])
 
     return Paths(
         project_root=project_root,
         data_dir=data_dir,
         outputs_dir=outputs_dir,
         noise_pools_dir=noise_pools_dir,
+        splits_dir=splits_dir,
         ptbxl_root=ptbxl_root,
         ptbxl_database_csv=ptbxl_root / Path(ptbxl.get("database_csv", "ptbxl_database.csv")),
         ptbxl_scp_csv=ptbxl_root / Path(ptbxl.get("scp_csv", "scp_statements.csv")),

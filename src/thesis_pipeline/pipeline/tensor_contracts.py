@@ -51,12 +51,33 @@ class Stage4Outputs:
     aleatoric_scores: Tensor
     film_gamma: Tensor
     film_beta: Tensor
+    # Supervised reliability in [0, 1] (time-resolved), present only when the reliability head is enabled.
+    reliability_lead: Tensor | None = None  # same layout as uncertainty_maps: (T, 12) or (B, T, 12)
+    reliability_electrode: Tensor | None = None  # (T, 10) or (B, T, 10)
 
     def __post_init__(self) -> None:
         if _is_torch(self.uncertainty_maps):
             self._validate_torch()
         else:
             self._validate_numpy()
+        self._validate_reliability()
+
+    def _validate_reliability(self) -> None:
+        u_shape = _to_shape(self.uncertainty_maps)
+        for name, arr, width in (
+            ("reliability_lead", self.reliability_lead, 12),
+            ("reliability_electrode", self.reliability_electrode, 10),
+        ):
+            if arr is None:
+                continue
+            expected = (*u_shape[:-1], width)
+            if _to_shape(arr) != expected:
+                raise ValueError(f"{name} shape mismatch: expected {expected}, got {_to_shape(arr)}")
+            _check_finite(name, arr)
+            lo = float(arr.min()) if _is_torch(arr) else float(np.min(arr))
+            hi = float(arr.max()) if _is_torch(arr) else float(np.max(arr))
+            if lo < 0.0 or hi > 1.0:
+                raise ValueError(f"{name} must be within [0,1]; got [{lo}, {hi}]")
 
     def _validate_numpy(self) -> None:
         u = np.asarray(self.uncertainty_maps, dtype=np.float32)

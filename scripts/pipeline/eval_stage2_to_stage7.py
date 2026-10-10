@@ -1,39 +1,60 @@
-"""Evaluate a trained Stage2->Stage7 checkpoint under a chosen corruption arm (BAFF cross-eval)."""
+"""Evaluate a trained checkpoint (or a SOTA baseline) on a frozen split under a chosen corruption arm.
+
+Synthetic evaluation: the clean split is corrupted with the matching NSTDB time segment
+(val -> val noise, test -> test noise), with a fixed corruption seed per record. Every record
+of the split is evaluated in manifest order unless --eval-steps caps the number of batches.
+Model runtime settings are restored from the checkpoint. For real recordings use infer_real.py.
+"""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
-import torch
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
-from sota_baselines.factory import BASELINE_MODEL_TYPES, build_baseline
-from thesis_pipeline.config import load_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, split_by_official_folds
-from thesis_pipeline.experiment.baff_batching import sample_batches
-from thesis_pipeline.pipeline.runtime_graph import (
-    FailureAwarePhysioPipelineTorch,
-    MultiTaskReconstructionHead,
-)
-from thesis_pipeline.training.checkpointing import load_checkpoint
-from thesis_pipeline.training.device import apply_determinism, resolve_device
-from thesis_pipeline.training.loops import (
-    LoopConfig,
-    evaluate_baseline_one_epoch,
-    evaluate_one_epoch,
-)
-from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
-from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata
-from thesis_pipeline.evaluation.morphology_diagnostics import print_morphology_diagnostics_summary
-from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS
+import torch  # noqa: E402
+
+_SRC = Path(__file__).resolve().parents[2] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from sota_baselines.factory import BASELINE_MODEL_TYPES, build_baseline  # noqa: E402
+from thesis_pipeline.config import load_config  # noqa: E402
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata  # noqa: E402
+from thesis_pipeline.data.splits import select_split_metadata  # noqa: E402
+from thesis_pipeline.evaluation.metric_registry import MetricRegistryConfig, evaluation_metadata  # noqa: E402
+from thesis_pipeline.evaluation.morphology_diagnostics import print_morphology_diagnostics_summary  # noqa: E402
+from thesis_pipeline.evaluation.peak_utils import DEFAULT_PEAK_MATCH_TOLERANCE_MS  # noqa: E402
+from thesis_pipeline.experiment.baff_batching import count_ordered_batches, iter_ordered_batches  # noqa: E402
+from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch  # noqa: E402
+from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings  # noqa: E402
+from thesis_pipeline.training.device import apply_determinism, resolve_device  # noqa: E402
+from thesis_pipeline.training.loops import LoopConfig, evaluate_baseline_one_epoch, evaluate_one_epoch  # noqa: E402
+from thesis_pipeline.training.model_loading import build_trainer_from_checkpoint  # noqa: E402
 
 
-def _read_checkpoint_meta(path: Path, *, map_location: str | torch.device) -> tuple[str | None, int | None]:
-    payload = torch.load(path, map_location=map_location)
-    return payload.get("model_variant"), payload.get("encoder_input_channels")
+def _eval_batches(*, args: Any, cfg: Any, paths: Any, eval_df: Any, base_seed: int):
+    eval_mode = str(args.mode)
+    batches = iter_ordered_batches(
+        eval_df,
+        split_name=str(args.split),
+        ptbxl_root=paths.ptbxl_root,
+        fs=int(args.fs),
+        batch_size=int(args.batch_size),
+        base_seed=base_seed,
+        mode=eval_mode,
+        stage2_config=cfg["corruption"][eval_mode],
+        max_batches=int(args.eval_steps),
+    )
+    n_batches = count_ordered_batches(len(eval_df), int(args.batch_size), int(args.eval_steps))
+    n_records = min(len(eval_df), n_batches * int(args.batch_size))
+    return batches, n_batches, n_records
 
 
 def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device: Any, base_seed: int) -> None:
@@ -55,25 +76,12 @@ def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device:
         fs_hz=float(args.fs),
         noise_pools_dir=paths.noise_pools_dir,
         device=device,
-        model_variant="m2",  # only Stage-2/Stage-3 are used; variant is irrelevant here
+        model_variant="m2",  # only Stage 2 / filter / Stage 3 are used; variant is irrelevant here
+        settings=RuntimeSettings.from_config(cfg),
     )
 
     eval_mode = str(args.mode)
-    stage2_config = cfg.get("corruption", {}).get(eval_mode, None)
-    batches, seed_records = sample_batches(
-        eval_df,
-        split_name=str(args.split),
-        ptbxl_root=paths.ptbxl_root,
-        fs=int(args.fs),
-        batch_size=int(args.batch_size),
-        steps=int(args.eval_steps),
-        base_seed=base_seed,
-        epoch=0,
-        mode=eval_mode,
-        stage2_config=stage2_config,
-    )
-    if not batches:
-        raise SystemExit("No valid evaluation batches (check fs and PTB-XL paths).")
+    batches, n_batches, n_records = _eval_batches(args=args, cfg=cfg, paths=paths, eval_df=eval_df, base_seed=base_seed)
 
     loop_cfg = LoopConfig(
         grad_clip_norm=0.0,
@@ -108,8 +116,8 @@ def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device:
         "base_seed": base_seed,
         "eval_steps": int(args.eval_steps),
         "batch_size": int(args.batch_size),
-        "n_batches": len(batches),
-        "n_seed_records": len(seed_records),
+        "n_batches": n_batches,
+        "n_records": n_records,
         "model_variant": model_type,
     }
     out.update({k: float(v) for k, v in metrics.items() if isinstance(v, (float, int))})
@@ -153,54 +161,34 @@ def _run_baseline_eval(*, args: Any, cfg: Any, paths: Any, eval_df: Any, device:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="BAFF evaluation: load checkpoint, eval on split with eval corruption arm")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkpoint", type=str, default=None, help="Required for m0/m1/m2; unused by SOTA baselines")
     ap.add_argument(
         "--model-type",
         choices=["m0", "m1", "m2", *BASELINE_MODEL_TYPES],
         default=None,
-        help="m0/m1/m2 evaluate a trained checkpoint; descod/cbam_dae/bandpass evaluate a SOTA baseline.",
+        help="m0/m1/m2 evaluate a trained checkpoint (variant read from it); descod/cbam_dae/bandpass evaluate a baseline.",
     )
     ap.add_argument("--baseline-weights", type=str, default=None, help="Override checkpoint for descod (defaults to shipped)")
     ap.add_argument("--baseline-vendor-dir", type=str, default=None, help="Vendored official repo dir for DL baselines")
     ap.add_argument("--baseline-noise-type", type=int, default=1, choices=[1, 2], help="DeScoD shipped checkpoint (BW split)")
     ap.add_argument("--baseline-n-shots", type=int, default=1, help="DeScoD diffusion ensemble averaging (1/3/5/10)")
-    ap.add_argument(
-        "--baseline-native-fs",
-        type=float,
-        default=None,
-        help="DeScoD native rate for the segment adapter. Default 250 (shipped QTDB weights); "
-        "use 500 for weights retrained on Stage-2 corruption.",
-    )
-    ap.add_argument(
-        "--baseline-deviation-note",
-        type=str,
-        default=None,
-        help="Provenance label for this run, e.g. 'pretrained QTDB weights (domain shift)' or "
-        "'retrained on Stage-2 corruption'. Recorded in metrics JSON for traceability.",
-    )
-    ap.add_argument("--mode", choices=["baseline", "latent"], required=True, help="Eval corruption arm (domain)")
-    ap.add_argument("--train-arm", choices=["baseline", "latent"], default=None, help="Train arm (metadata only)")
-    ap.add_argument("--split", choices=["val", "test"], default="test")
+    ap.add_argument("--baseline-native-fs", type=float, default=None, help="DeScoD native rate for the segment adapter")
+    ap.add_argument("--baseline-deviation-note", type=str, default=None, help="Provenance label recorded in metrics JSON")
+    ap.add_argument("--mode", choices=["baseline", "latent", "dipole", "electrode"], required=True, help="Eval corruption arm (domain)")
+    ap.add_argument("--train-arm", choices=["baseline", "latent", "dipole", "electrode"], default=None, help="Train arm (metadata only)")
+    ap.add_argument("--split", choices=["val", "test"], default="test", help="Frozen manifest: clean_val or clean_test")
     ap.add_argument("--fs", type=int, default=500)
-    ap.add_argument("--batch-size", type=int, default=2)
-    ap.add_argument("--eval-steps", type=int, default=10, help="Number of evaluation batches")
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--eval-steps", type=int, default=0, help="Max evaluation batches (0 = whole split)")
     ap.add_argument("--base-seed", type=int, default=42)
     ap.add_argument("--seed", type=int, default=None, help="Alias for --base-seed")
     ap.add_argument("--device", type=str, default="auto")
-    ap.add_argument("--model-variant", choices=["m0", "m1", "m2"], default=None)
+    ap.add_argument("--model-variant", choices=["m0", "m1", "m2"], default=None, help="Optional check against the checkpoint")
     ap.add_argument("--ablate-u-zero", action="store_true", help="Eval-only: set Stage-4 uncertainty maps to zero.")
     ap.add_argument("--ablate-film-off", action="store_true", help="Eval-only: disable FiLM (gamma=1, beta=0).")
-    ap.add_argument(
-        "--ablate-stage6-scaling-off",
-        action="store_true",
-        help="Eval-only: disable Stage-6 corruption-probability scaling.",
-    )
-    ap.add_argument(
-        "--ablate-all",
-        action="store_true",
-        help="Eval-only: disable u, FiLM, and Stage-6 scaling together.",
-    )
+    ap.add_argument("--ablate-all", action="store_true", help="Eval-only: both ablations together.")
+    ap.add_argument("--no-advanced-metrics", action="store_true", help="Skip morphology/fiducial/frequency metrics")
     ap.add_argument("--metrics-output", type=str, required=True, help="JSON path for aggregated metrics")
     ap.add_argument("--eval-lead-index", type=int, default=1, help="0-based PTB-XL lead index for advanced eval metrics")
     ap.add_argument(
@@ -211,20 +199,22 @@ def main() -> None:
     )
     args = ap.parse_args()
 
+    if not args.no_advanced_metrics:
+        try:
+            import neurokit2  # noqa: F401
+        except ImportError:
+            raise SystemExit(
+                "neurokit2 is required for the interval/morphology metrics (without it PR/QRS/QT come out null). "
+                "Install it (pip install neurokit2) or pass --no-advanced-metrics."
+            )
     ablate_u = bool(args.ablate_u_zero or args.ablate_all)
     ablate_film = bool(args.ablate_film_off or args.ablate_all)
-    ablate_s6 = bool(args.ablate_stage6_scaling_off or args.ablate_all)
 
     base_seed = int(args.base_seed if args.seed is None else args.seed)
     apply_determinism(seed=base_seed, deterministic_algorithms=True)
 
     cfg, paths = load_config()
-    df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-    splits = split_by_official_folds(df)
-    eval_df = splits[str(args.split)]
-    if eval_df.empty:
-        raise SystemExit(f"Split '{args.split}' is empty")
-
+    eval_df = select_split_metadata(load_ptbxl_metadata(paths.ptbxl_database_csv), paths.splits_dir, str(args.split))
     device = resolve_device(args.device)
 
     model_type = str(args.model_type) if args.model_type else None
@@ -234,67 +224,23 @@ def main() -> None:
 
     if args.checkpoint is None:
         raise SystemExit("--checkpoint is required for m0/m1/m2 evaluation.")
-    ckpt_meta_variant, ckpt_meta_in_ch = _read_checkpoint_meta(Path(args.checkpoint), map_location=device)
-    requested_variant = args.model_variant if args.model_variant is not None else model_type
-    model_variant = str(requested_variant) if requested_variant is not None else str(ckpt_meta_variant or "m2")
-    expected_in_ch = 24 if model_variant == "m1" else 12
-    if ckpt_meta_variant is not None and ckpt_meta_variant != model_variant:
-        raise SystemExit(
-            f"Checkpoint model_variant mismatch: checkpoint={ckpt_meta_variant} requested={model_variant}"
-        )
-    if ckpt_meta_in_ch is not None and int(ckpt_meta_in_ch) != int(expected_in_ch):
-        raise SystemExit(
-            f"Checkpoint encoder_input_channels mismatch: checkpoint={ckpt_meta_in_ch} expected={expected_in_ch}"
-        )
-
-    model = MultiTaskReconstructionHead(d_model=128, n_leads=12).to(device)
-    trainer = Stage2ToStage7Trainer.build(
-        model=model,
-        optimizer=None,
-        scheduler=None,
-        fs_hz=float(args.fs),
+    trainer, payload = build_trainer_from_checkpoint(
+        Path(args.checkpoint),
         noise_pools_dir=paths.noise_pools_dir,
-        device=str(device),
-        amp_enabled=False,
-        model_variant=model_variant,
+        device=device,
+        fs_hz=float(args.fs),
         ablate_uncertainty_maps_zero=ablate_u,
         ablate_film_identity=ablate_film,
-        ablate_stage6_prob_scaling_off=ablate_s6,
     )
-    payload = load_checkpoint(
-        path=Path(args.checkpoint),
-        model=trainer.model,
-        encoder=trainer.runtime_graph.encoder,
-        stage4_model=trainer.runtime_graph.stage4_model,
-        optimizer=None,
-        scheduler=None,
-        map_location=device,
-        expected_model_variant=model_variant,
-        expected_encoder_input_channels=expected_in_ch,
-        require_full_state=True,
-    )
-    train_arm = args.train_arm
-    if train_arm is None:
-        snap = payload.get("config_snapshot") or {}
-        train_arm = snap.get("mode", "unknown")
+    model_variant = str(payload["model_variant"])
+    requested = args.model_variant or model_type
+    if requested is not None and requested != model_variant:
+        raise SystemExit(f"Checkpoint model_variant={model_variant} but {requested} was requested")
+    snap = payload.get("config_snapshot") or {}
+    train_arm = args.train_arm or snap.get("train_arm", "unknown")
 
     eval_mode = str(args.mode)
-    stage2_config = cfg.get("corruption", {}).get(eval_mode, None)
-    batches, seed_records = sample_batches(
-        eval_df,
-        split_name=str(args.split),
-        ptbxl_root=paths.ptbxl_root,
-        fs=int(args.fs),
-        batch_size=int(args.batch_size),
-        steps=int(args.eval_steps),
-        base_seed=base_seed,
-        epoch=0,
-        mode=eval_mode,
-        stage2_config=stage2_config,
-    )
-    if not batches:
-        raise SystemExit("No valid evaluation batches (check fs and PTB-XL paths).")
-
+    batches, n_batches, n_records = _eval_batches(args=args, cfg=cfg, paths=paths, eval_df=eval_df, base_seed=base_seed)
     loop_cfg = LoopConfig(
         grad_clip_norm=0.0,
         amp_enabled=False,
@@ -302,11 +248,11 @@ def main() -> None:
         fs_hz=float(args.fs),
         lead_index=int(args.eval_lead_index),
         peak_match_tolerance_ms=float(args.peak_match_tolerance_ms),
-        include_validation_advanced_metrics=True,
-        collect_morphology_diagnostics=True,
+        include_validation_advanced_metrics=not bool(args.no_advanced_metrics),
+        collect_morphology_diagnostics=not bool(args.no_advanced_metrics),
         contract_checks=True,
     )
-    metrics = evaluate_one_epoch(trainer=trainer, batches=batches, loop_cfg=loop_cfg)
+    metrics = evaluate_one_epoch(trainer=trainer, batches=batches, loop_cfg=loop_cfg, total_steps=n_batches)
 
     out: dict[str, Any] = {
         "protocol": "BAFF",
@@ -318,18 +264,14 @@ def main() -> None:
         "base_seed": base_seed,
         "eval_steps": int(args.eval_steps),
         "batch_size": int(args.batch_size),
-        "n_batches": len(batches),
-        "n_seed_records": len(seed_records),
+        "n_batches": n_batches,
+        "n_records": n_records,
         "loaded_epoch": int(payload.get("epoch", -1)),
         "contract_version": payload.get("contract_version"),
         "model_variant": model_variant,
-        "encoder_input_channels": int(expected_in_ch),
-        "ablation": {
-            "u_zero": ablate_u,
-            "film_off": ablate_film,
-            "stage6_scaling_off": ablate_s6,
-            "all_off": bool(args.ablate_all),
-        },
+        "encoder_input_channels": int(trainer.runtime_graph.encoder.encoder_input_channels),
+        "ablation_u_zero": ablate_u,
+        "ablation_film_off": ablate_film,
     }
     out.update({k: float(v) for k, v in metrics.items() if isinstance(v, (float, int))})
     out.update(
@@ -341,8 +283,6 @@ def main() -> None:
             )
         )
     )
-    if "rmse" in out:
-        out["mse"] = float(out["rmse"]) ** 2
 
     metrics_path = Path(args.metrics_output)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)

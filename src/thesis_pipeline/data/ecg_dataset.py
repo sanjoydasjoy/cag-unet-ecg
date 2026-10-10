@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
 from thesis_pipeline.config import Paths, load_config
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead, split_by_official_folds
-
-SplitName = Literal["train", "val", "test"]
+from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead
+from thesis_pipeline.data.splits import resolve_split_name, select_split_metadata
 
 _RAW_SAMPLE_KEYS = frozenset({"clean_ecg", "label", "ecg_id", "split"})
 
@@ -32,11 +31,17 @@ _FORBIDDEN_DATASET_KEYS = (
 
 
 class PTBXLECGDataset(Dataset):
-    """PTB-XL RAW loader only. Stages 2–7 run exclusively via runtime_graph."""
+    """PTB-XL RAW loader over a frozen split manifest. Stages 2–7 run via runtime_graph.
+
+    ``split`` is a manifest name (``clean_train``, ``clean_val``, ``clean_test``,
+    ``realnoise_test``, ``electrode_problems_case_series``) or an alias
+    (``train``/``val``/``test`` -> ``clean_*``). For ``realnoise_test`` the returned
+    ``clean_ecg`` is the real noisy recording (there is no clean reference).
+    """
 
     def __init__(
         self,
-        split: SplitName,
+        split: str,
         paths: Paths | None = None,
         cfg: dict[str, Any] | None = None,
         fs_hz: int = 500,
@@ -48,18 +53,15 @@ class PTBXLECGDataset(Dataset):
             paths = paths or loaded_paths
 
         self.paths = paths
-        self.split = split
+        self.split = resolve_split_name(split)
         self.fs_hz = int(fs_hz)
         self.return_torch = bool(return_torch)
         self.cfg = cfg
 
         df = load_ptbxl_metadata(paths.ptbxl_database_csv)
-        splits = split_by_official_folds(df)
-        if split not in splits:
-            raise ValueError(f"Unknown split: {split}")
-        self.metadata = splits[split].copy()
+        self.metadata = select_split_metadata(df, paths.splits_dir, self.split)
         if self.metadata.empty:
-            raise ValueError(f"PTB-XL split '{split}' is empty")
+            raise ValueError(f"PTB-XL split '{self.split}' is empty")
 
         self._records: list[tuple[int, Any]] = [(int(ecg_id), row) for ecg_id, row in self.metadata.iterrows()]
 

@@ -1,0 +1,32 @@
+{
+  "clean_train": {
+    "file": "clean_train.csv",
+    "n_records": 13283,
+    "sha256": "cddd738d979423a66234a542c1e92195b40f7d3d84af1d3ffd236b7ebf8e810b"
+  },
+  "clean_val": {
+    "file": "clean_val.csv",
+    "n_records": 1623,
+    "sha256": "e9c7f7be052548dddcb74f8c5637c3d509dc5d736a3f52ea3b471852955c2100"
+  },
+  "clean_test": {
+    "file": "clean_test.csv",
+    "n_records": 1652,
+    "sha256": "86fbfcae1842698fb1f4ac3771b99bd3133c097fee9bf1b6b5497b63587f9543"
+  },
+  "realnoise_test": {
+    "file": "realnoise_test.csv",
+    "n_records": 517,
+    "sha256": "fabb84501a5542232ed4810923bd31d5c72e789ab70b6964bd804849cdc1e3ad"
+  },
+  "electrode_problems_case_series": {
+    "file": "electrode_problems_case_series.csv",
+    "n_records": 28,
+    "sha256": "3646608e1c09a3babc4ca9d8c4b11ddb23714c983273473fa02b787f793ad9b1"
+  },
+  "realnoise_dev": {
+    "file": "realnoise_dev.csv",
+    "n_records": 4433,
+    "sha256": "75f5e828c1280600ab640343a450aeef7b4765bfe735d2be2c21cf0e139aee81"
+  }
+}

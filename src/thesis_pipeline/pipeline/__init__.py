@@ -1,14 +1,6 @@
-"""Connected runtime graph across Stage2 -> Stage7."""
+"""Connected runtime graph across Stage 2 -> Stage 7.
 
-from .runtime_graph import FailureAwarePhysioPipeline, FailureAwarePhysioPipelineTorch, MultiTaskReconstructionHead
-from .runtime_states import PipelineRuntimeState
-from .tensor_contracts import Stage4Outputs, Stage5Inputs
-
-__all__ = [
-    "FailureAwarePhysioPipeline",
-    "FailureAwarePhysioPipelineTorch",
-    "MultiTaskReconstructionHead",
-    "PipelineRuntimeState",
-    "Stage4Outputs",
-    "Stage5Inputs",
-]
+Import submodules directly (``thesis_pipeline.pipeline.runtime_graph``, ``.tensor_contracts``, ``.runtime_settings``,
+...). This package does not re-export them: eager re-exports made every import of a light module (for example
+``tensor_contracts``) load the whole runtime, which created import cycles with the encoder and uncertainty packages.
+"""

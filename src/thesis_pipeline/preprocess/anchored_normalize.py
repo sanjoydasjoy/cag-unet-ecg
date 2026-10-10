@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from thesis_pipeline.pipeline.tensor_layout import N_LEADS, assert_time_lead
+from thesis_pipeline.pipeline.tensor_layout import assert_time_lead
 
 Tensor = np.ndarray | torch.Tensor
 
