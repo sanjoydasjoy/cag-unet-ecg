@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -21,6 +22,21 @@ def batch_seed(batch: dict[str, Any]) -> int | list[int]:
     return int(batch.get("seed", 0))
 
 
+class WarmupCosine:
+    """LR multiplier: linear warm-up to 1, then cosine decay to ``min_ratio`` (a picklable callable)."""
+
+    def __init__(self, total_steps: int, warmup_steps: int, min_ratio: float = 0.05) -> None:
+        self.total = max(1, int(total_steps))
+        self.warmup = max(0, min(int(warmup_steps), self.total - 1))
+        self.min_ratio = float(min_ratio)
+
+    def __call__(self, step: int) -> float:
+        if self.warmup > 0 and step < self.warmup:
+            return (step + 1) / float(self.warmup)
+        progress = min(1.0, max(0.0, (step - self.warmup) / float(max(1, self.total - self.warmup))))
+        return self.min_ratio + (1.0 - self.min_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
 @dataclass
 class Stage2ToStage7Trainer:
     model: torch.nn.Module
@@ -30,6 +46,7 @@ class Stage2ToStage7Trainer:
     device: torch.device
     amp_enabled: bool
     scaler: torch.amp.GradScaler
+    scheduler_per_step: bool = False
 
     @classmethod
     def build(
@@ -45,6 +62,10 @@ class Stage2ToStage7Trainer:
         weight_decay: float = 1e-4,
         scheduler_step_size: int = 1,
         scheduler_gamma: float = 0.98,
+        schedule: str = "step",
+        total_optimizer_steps: int = 0,
+        warmup_steps: int = 0,
+        min_lr_ratio: float = 0.05,
         model_variant: str = "m2",
         ablate_uncertainty_maps_zero: bool = False,
         ablate_film_identity: bool = False,
@@ -71,7 +92,21 @@ class Stage2ToStage7Trainer:
                 lr=float(lr),
                 weight_decay=float(weight_decay),
             )
-        if scheduler is None:
+        per_step = False
+        if scheduler is None and str(schedule) == "plateau":
+            from thesis_pipeline.training.convergence import WarmupThenPlateau
+
+            scheduler = WarmupThenPlateau(optimizer, int(warmup_steps))  # type: ignore[assignment]
+            per_step = True  # warm-up per optimizer step; plateau decisions via epoch_end(val) in the script
+        elif scheduler is None and str(schedule) == "cosine":
+            if int(total_optimizer_steps) < 1:
+                raise ValueError("schedule='cosine' needs total_optimizer_steps >= 1")
+            scheduler = torch.optim.lr_scheduler.LambdaLR(
+                optimizer,
+                lr_lambda=WarmupCosine(int(total_optimizer_steps), int(warmup_steps), float(min_lr_ratio)),
+            )
+            per_step = True
+        elif scheduler is None:
             scheduler = torch.optim.lr_scheduler.StepLR(
                 optimizer,
                 step_size=int(scheduler_step_size),
@@ -86,6 +121,7 @@ class Stage2ToStage7Trainer:
             device=dev,
             amp_enabled=amp_active,
             scaler=build_grad_scaler(enabled=amp_active),
+            scheduler_per_step=per_step,
         )
 
     def forward_batch(self, batch: dict[str, Any], enforce_contracts: bool = True) -> dict[str, torch.Tensor]:
@@ -100,6 +136,7 @@ class Stage2ToStage7Trainer:
             stage2_config=batch.get("stage2_config"),
             enforce_contracts=enforce_contracts,
             noise_split=str(batch["noise_split"]),
+            prepared=batch.get("prepared"),
         )
         out = {
             "loss_total": state.stage7_loss_system["loss_total"],

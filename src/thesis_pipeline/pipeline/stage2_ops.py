@@ -14,6 +14,25 @@ from thesis_pipeline.pipeline.tensor_layout import assert_time_lead, to_time_lea
 # Stage 2 corruption arms: additive NSTDB ("baseline"), latent-coupled additive ("latent"),
 # dipole-correlated ("dipole") and electrode-physics ("electrode").
 STAGE2_MODES: tuple[str, ...] = ("baseline", "latent", "dipole", "electrode")
+# Training-only arm (RESEARCH_LOCK change log 2026-10-26): every record is corrupted by ONE of the pure arms, chosen
+# uniformly from its own seed, so the model sees all noise structures. Evaluation always uses the pure arms.
+MIXED_MODE = "mixed"
+MIXED_ARMS: tuple[str, ...] = ("baseline", "dipole", "electrode")
+TRAIN_MODES: tuple[str, ...] = (*STAGE2_MODES, MIXED_MODE)
+
+
+def stage2_config_for(cfg: dict[str, Any], mode: str) -> dict[str, Any] | None:
+    """The Stage 2 config for an arm; for ``mixed`` a bundle of the pure arms' configs."""
+    corruption = cfg["corruption"]
+    if mode == MIXED_MODE:
+        arms = tuple((corruption.get(MIXED_MODE) or {}).get("arms", MIXED_ARMS))
+        return {"arms": list(arms), "configs": {arm: corruption[arm] for arm in arms}}
+    return corruption[mode]
+
+
+def mixed_arm_for_seed(seed: int, arms: tuple[str, ...] | list[str] = MIXED_ARMS) -> str:
+    """Arm used for a record in the mixed mode (independent stream, so the arm's own noise draw is unchanged)."""
+    return str(arms[int(np.random.default_rng([int(seed), 0x6D697864]).integers(len(arms)))])
 
 
 def apply_stage2(
@@ -32,6 +51,19 @@ def apply_stage2(
     ``noise_split`` selects the time segment of the NSTDB traces (train/val/test),
     which must match the data split being corrupted.
     """
+    if mode == MIXED_MODE:
+        bundle = stage2_config or {"arms": list(MIXED_ARMS), "configs": {}}
+        arm = mixed_arm_for_seed(seed, bundle["arms"])
+        corrupted, state = apply_stage2(
+            clean_ecg,
+            fs_hz=fs_hz,
+            noise_pools_dir=noise_pools_dir,
+            mode=arm,
+            seed=seed,
+            noise_split=noise_split,
+            stage2_config=bundle["configs"].get(arm),
+        )
+        return corrupted, {**state, "mixed_arm": arm}
     clean = np.asarray(to_time_lead(clean_ecg), dtype=np.float32)
     assert_time_lead(clean, name="clean_ecg")
     rng = np.random.default_rng(seed)
@@ -56,7 +88,7 @@ def apply_stage2(
             fs_hz=fs_hz, noise_pools_dir=noise_pools_dir, rng=rng, noise_split=noise_split
         ).apply(clean, stage2_config)
     else:
-        raise ValueError(f"Unknown Stage 2 mode '{mode}'. Expected one of {STAGE2_MODES}.")
+        raise ValueError(f"Unknown Stage 2 mode '{mode}'. Expected one of {TRAIN_MODES}.")
 
     corrupted = np.asarray(corrupted, dtype=np.float32)
     assert_time_lead(corrupted, name="stage2_corrupted")

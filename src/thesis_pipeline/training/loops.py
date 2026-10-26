@@ -35,6 +35,10 @@ class LoopConfig:
     contract_checks: bool = True
     skip_non_finite_batches: bool = True
     grad_accum_steps: int = 1
+    # Stop with a clear message instead of silently skipping hundreds of batches (diverged run).
+    max_consecutive_skips: int = 25
+    # AMP: never let the loss scale collapse below this (each skipped step halves it and it rarely recovers).
+    amp_min_scale: float = 128.0
 
 
 def _rmse_mv_terms(outputs: dict[str, Any]) -> tuple[float, int]:
@@ -42,6 +46,21 @@ def _rmse_mv_terms(outputs: dict[str, Any]) -> tuple[float, int]:
     recon_mv = outputs["reconstructed_tensor"] * outputs["norm_scale"] + outputs["norm_median"]
     err = (recon_mv - outputs["clean_raw_tensor"]).double()
     return float(torch.sum(err * err).detach().cpu()), int(err.numel())
+
+
+def parameters_finite(trainer: Any) -> tuple[bool, str]:
+    """(all finite, name of the first non-finite parameter or the largest absolute value)."""
+    worst = 0.0
+    named = [
+        *trainer.model.named_parameters(),
+        *trainer.runtime_graph.encoder.named_parameters(),
+        *trainer.runtime_graph.stage4_model.named_parameters(),
+    ]
+    for name, p in named:
+        if not bool(torch.isfinite(p).all().item()):
+            return False, f"non-finite parameter: {name}"
+        worst = max(worst, float(p.detach().abs().max().item()))
+    return True, f"max |parameter| = {worst:.3g}"
 
 
 def _optimizer_step(trainer: Any, loop_cfg: LoopConfig) -> bool:
@@ -55,8 +74,13 @@ def _optimizer_step(trainer: Any, loop_cfg: LoopConfig) -> bool:
     finite = all(bool(torch.isfinite(g).all().item()) for g in grads)
     if trainer.amp_enabled:
         # GradScaler skips the update itself when it found inf/nan and lowers the scale.
+        scale_before = float(trainer.scaler.get_scale())
         trainer.scaler.step(trainer.optimizer)
         trainer.scaler.update()
+        scale_after = float(trainer.scaler.get_scale())
+        finite = finite and scale_after >= scale_before  # a lowered scale means the scaler skipped the step
+        if scale_after < float(loop_cfg.amp_min_scale):
+            trainer.scaler.update(float(loop_cfg.amp_min_scale))
     elif finite:
         trainer.optimizer.step()
     elif not loop_cfg.skip_non_finite_batches:
@@ -92,7 +116,14 @@ def train_one_epoch(
     sse_mv = 0.0
     n_mv = 0
     trainer.optimizer.zero_grad(set_to_none=True)
+    consecutive_skips = 0
     for step_idx, batch in enumerate(batches, start=1):
+        if consecutive_skips >= int(loop_cfg.max_consecutive_skips):
+            _, detail = parameters_finite(trainer)
+            raise RuntimeError(
+                f"Training diverged: {consecutive_skips} consecutive non-finite batches at step {step_idx} "
+                f"({detail}). Lower --lr, check --amp, and do not use this run."
+            )
         try:
             with autocast_context(trainer.device, enabled=loop_cfg.amp_enabled, dtype=loop_cfg.amp_dtype):
                 outputs = trainer.forward_batch(batch, enforce_contracts=loop_cfg.contract_checks)
@@ -101,6 +132,7 @@ def train_one_epoch(
             # Keep long runs alive when a rare corruption sample explodes numerically.
             if loop_cfg.skip_non_finite_batches and "non-finite" in str(exc).lower():
                 n_skipped += 1
+                consecutive_skips += 1
                 if show_progress:
                     step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
                     prefix = f"{epoch_label} " if epoch_label else ""
@@ -111,12 +143,14 @@ def train_one_epoch(
         if not bool(torch.isfinite(loss).item()):
             if loop_cfg.skip_non_finite_batches:
                 n_skipped += 1
+                consecutive_skips += 1
                 if show_progress:
                     step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
                     prefix = f"{epoch_label} " if epoch_label else ""
                     log_live(f"{prefix}Step {step_label} | skipped non-finite loss")
                 continue
             raise ValueError("Pre-optimizer contract violation: loss_total is non-finite.")
+        consecutive_skips = 0
         trainer.backward_step(loss / accum)
         pending += 1
         if pending == accum:
@@ -124,6 +158,8 @@ def train_one_epoch(
                 n_skipped_steps += 1
                 if show_progress:
                     log_live(f"{epoch_label or ''} Step {step_idx} | optimizer step skipped (non-finite gradients)")
+            elif trainer.scheduler is not None and getattr(trainer, "scheduler_per_step", False):
+                trainer.scheduler.step()
             pending = 0
 
         loss_total += float(loss.detach().cpu())
@@ -308,6 +344,7 @@ def evaluate_one_epoch(
         log_live(f"[val] {epoch_label} started ({total_steps or '?'} steps)")
     n_seen = 0
     n_skipped = 0
+    last_error: str | None = None
     sse_mv = 0.0
     n_mv = 0
     for step_idx, batch in enumerate(batches, start=1):
@@ -317,6 +354,7 @@ def evaluate_one_epoch(
         except ValueError as exc:
             if loop_cfg.skip_non_finite_batches and "non-finite" in str(exc).lower():
                 n_skipped += 1
+                last_error = str(exc)
                 if show_progress:
                     step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
                     prefix = f"{epoch_label} " if epoch_label else ""
@@ -359,7 +397,11 @@ def evaluate_one_epoch(
             log_live(f"{prefix}Val step {step_label} | loss={loss_val:.4f}{morph_msg}{fid_msg}{freq_msg}{beat_msg}")
 
     if n_seen == 0:
-        raise RuntimeError("All validation batches were skipped due to instability.")
+        _, detail = parameters_finite(trainer)
+        raise RuntimeError(
+            "All validation batches were skipped due to instability "
+            f"({n_skipped} skipped; {detail}; last error: {last_error!r})."
+        )
     averaged = _finalize_validation_metrics(metrics_accum, metrics_counts)
     return {
         "loss_total": loss_total / max(1, n_seen),

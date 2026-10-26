@@ -70,8 +70,10 @@ class ArtifactAwareReconstructionHead(nn.Module):
             r = getattr(stage4_outputs, "reliability_lead", None)
             if not isinstance(r, torch.Tensor):
                 raise ValueError("reliability_prior=True requires Stage 4 reliability_lead (enable the reliability head).")
-            r = (r.unsqueeze(0) if r.ndim == 2 else r).detach().clamp(1e-4, 1.0 - 1e-4)
-            logit = logit + self.prior_scale * torch.log(r / (1.0 - r))
+            # float32 on purpose: in fp16 (AMP) 1 - 1e-4 rounds to 1.0, so log(r / (1 - r)) becomes inf and
+            # poisons the gradient (this skipped ~5% of optimizer steps on Kaggle).
+            r = (r.unsqueeze(0) if r.ndim == 2 else r).detach().float().clamp(1e-4, 1.0 - 1e-4)
+            logit = logit.float() + self.prior_scale * torch.log(r / (1.0 - r))
         weight = torch.sigmoid(logit)
         recon = (1.0 - weight) * corrected + weight * completed
         out = {
@@ -267,6 +269,20 @@ class FailureAwarePhysioPipelineTorch:
     def _to_device(self, arrays: list[np.ndarray], dtype: torch.dtype) -> torch.Tensor:
         return torch.as_tensor(np.stack(arrays), dtype=dtype, device=self.device)
 
+    def prepared_to_device(self, prepared: tuple) -> tuple:
+        """Move a batch prepared in DataLoader workers (data_loading.PreparedTrainDataset) to the device.
+
+        Returns the same 7-tuple as ``_stage2_stage3(..., return_gt=True)``.
+        """
+        *arrays, gt = prepared
+        tensors = [torch.as_tensor(a).to(device=self.device, dtype=torch.float32) for a in arrays]
+        gt_dev = {
+            "lead": gt["lead"].to(device=self.device, dtype=torch.float32),
+            "electrode": gt["electrode"].to(device=self.device, dtype=torch.float32),
+            "electrode_mask": gt["electrode_mask"].to(device=self.device),
+        }
+        return (*tensors, gt_dev)
+
     def _stage2_stage3(
         self,
         clean: torch.Tensor,
@@ -388,17 +404,24 @@ class FailureAwarePhysioPipelineTorch:
         enforce_contracts: bool = True,
         *,
         noise_split: str,
+        prepared: tuple | None = None,
     ) -> PipelineRuntimeState:
-        """Synthetic path (training / synthetic evaluation): needs the clean reference."""
-        clean = clean_ecg.to(device=self.device, dtype=torch.float32)
-        clean_mv, corrupted_mv, clean_norm, stage3, norm_median, norm_scale, reliability_gt = self._stage2_stage3(
-            clean=clean,
-            mode=mode,
-            seed=seed,
-            stage2_config=stage2_config,
-            noise_split=noise_split,
-            return_gt=True,
-        )
+        """Synthetic path (training / synthetic evaluation): needs the clean reference.
+
+        ``prepared``: the batch's Stage 2/3 already computed in DataLoader workers (identical values).
+        """
+        if prepared is not None:
+            clean_mv, corrupted_mv, clean_norm, stage3, norm_median, norm_scale, reliability_gt = self.prepared_to_device(prepared)
+        else:
+            clean = clean_ecg.to(device=self.device, dtype=torch.float32)
+            clean_mv, corrupted_mv, clean_norm, stage3, norm_median, norm_scale, reliability_gt = self._stage2_stage3(
+                clean=clean,
+                mode=mode,
+                seed=seed,
+                stage2_config=stage2_config,
+                noise_split=noise_split,
+                return_gt=True,
+            )
         stage4_outputs, stage5_inputs, latent, recon_outputs = self._stages_4_to_6(stage3, stage6_model, clean_norm)
 
         if enforce_contracts and not bool(torch.isfinite(recon_outputs["reconstructed_tensor"]).all().item()):

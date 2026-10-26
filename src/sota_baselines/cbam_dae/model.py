@@ -148,3 +148,31 @@ class CBAMDAE(nn.Module):
         dec2 = self.d2(dec3 + enc2)
         dec1 = self.d1(dec2 + enc1)
         return dec1
+
+
+class CbamDaeFullRecord(nn.Module):
+    """CBAM-DAE applied to a whole 12-lead record: every lead is cut into non-overlapping 512-sample windows (the
+    published input size), denoised independently, and stitched back. Input/output (B, T, 12) or (T, 12).
+
+    One definition for training and evaluation, so the baseline is trained exactly as it is scored. The last window
+    is reflect-padded; the padding is cropped from the output.
+    """
+
+    def __init__(self, segment_length: int = 512, dropout: float = 0.001) -> None:
+        super().__init__()
+        self.segment_length = int(segment_length)
+        self.net = CBAMDAE(dropout=dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        squeeze = x.ndim == 2
+        x = x.unsqueeze(0) if squeeze else x
+        b, t, c = x.shape
+        seg = self.segment_length
+        pad = (-t) % seg
+        xc = x.permute(0, 2, 1)  # (B, C, T)
+        if pad:
+            xc = torch.nn.functional.pad(xc, (0, pad), mode="reflect")
+        n = xc.shape[-1] // seg
+        segments = xc.reshape(b * c * n, 1, seg)
+        out = self.net(segments).reshape(b, c, n * seg)[..., :t].permute(0, 2, 1)
+        return out.squeeze(0) if squeeze else out

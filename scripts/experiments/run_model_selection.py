@@ -12,7 +12,7 @@ Outputs: outputs/model_selection/<timestamp>/selection.json, selection.md and on
 After selection, freeze the winner in configs/default.yaml (model.backbone, model.d_model) and log it in RESEARCH_LOCK.md.
 
 Example (Kaggle):
-  python -u scripts/experiments/run_model_selection.py --epochs 3 --batch-size 8 --amp --num-workers 2
+  python -u scripts/experiments/run_model_selection.py --epochs 3 --batch-size 8 --num-workers 2
 """
 
 from __future__ import annotations

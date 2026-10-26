@@ -74,8 +74,8 @@ class Stage4Outputs:
             if _to_shape(arr) != expected:
                 raise ValueError(f"{name} shape mismatch: expected {expected}, got {_to_shape(arr)}")
             _check_finite(name, arr)
-            lo = float(arr.min()) if _is_torch(arr) else float(np.min(arr))
-            hi = float(arr.max()) if _is_torch(arr) else float(np.max(arr))
+            lo = float(arr.detach().min()) if _is_torch(arr) else float(np.min(arr))
+            hi = float(arr.detach().max()) if _is_torch(arr) else float(np.max(arr))
             if lo < 0.0 or hi > 1.0:
                 raise ValueError(f"{name} must be within [0,1]; got [{lo}, {hi}]")
 

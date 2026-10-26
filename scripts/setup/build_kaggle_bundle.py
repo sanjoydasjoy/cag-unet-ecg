@@ -26,7 +26,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-INCLUDE_DIRS = ("src", "scripts", "configs", "tests", "docs", "data/noise_pools", "data/splits", "data/calibration")
+INCLUDE_DIRS = ("src", "scripts", "configs", "tests", "docs", "notebooks", "data/noise_pools", "data/splits", "data/calibration")
 INCLUDE_FILES = ("requirements.txt", "README.md")
 EXCLUDE_PARTS = {"__pycache__", ".git", ".pytest_cache", "_archive_pre_lock", "_superseded", "outputs", "checkpoints"}
 EXCLUDE_SUFFIXES = {".pt", ".pth", ".ckpt", ".pyc", ".log"}
