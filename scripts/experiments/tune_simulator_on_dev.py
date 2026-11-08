@@ -1,7 +1,7 @@
 """Tune simulator parameters against REAL noisy records from the tuning-only set (realnoise_dev, folds 1-9).
 
 Never touches realnoise_test (fold 10). Synthetic source records come from clean_val with the NSTDB *val* noise
-segment. Each variant is scored by the structure-only realism test (WORK_PLAN 3.9): severity-matched
+segment. Each variant is scored by the structure-only realism test: severity-matched
 real-vs-synthetic discriminator AUC (0.5 = indistinguishable) and mean KS over amplitude-invariant features.
 
 Usage (from ecg_thesis/):

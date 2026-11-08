@@ -45,11 +45,31 @@ from thesis_pipeline.training.trainer import batch_seed  # noqa: E402
 
 ARMS = ("baseline", "dipole", "electrode")
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
+STANDARD = ("snr_db", "ssd", "mad", "prd", "cos", "pcc")
 
 
 def _rmse_per_record(err_mv: torch.Tensor) -> torch.Tensor:
     """(B, T, C) error in mV -> (B,) root-mean-square over time and leads."""
     return torch.sqrt((err_mv.double() ** 2).mean(dim=(1, 2)))
+
+
+def standard_metrics(clean: torch.Tensor, est: torch.Tensor) -> dict[str, np.ndarray]:
+    """Field-standard per-record metrics, computed per lead and averaged over the 12 leads: SNR (dB), and SSD, MAD, PRD, cosine
+    similarity as defined in DeepFilter / DeScoD-ECG (PRD with the mean-subtracted denominator), plus Pearson correlation."""
+    x, y = clean.double(), est.double()
+    err = x - y
+    eps = 1e-12
+    ssd = (err ** 2).sum(dim=1)
+    xc, yc = x - x.mean(dim=1, keepdim=True), y - y.mean(dim=1, keepdim=True)
+    out = {
+        "snr_db": 10 * torch.log10(((x ** 2).sum(dim=1) + eps) / (ssd + eps)),
+        "ssd": ssd,
+        "mad": err.abs().amax(dim=1),
+        "prd": 100 * torch.sqrt(ssd / ((xc ** 2).sum(dim=1) + eps)),
+        "cos": (x * y).sum(dim=1) / (x.norm(dim=1) * y.norm(dim=1) + eps),
+        "pcc": (xc * yc).sum(dim=1) / (xc.norm(dim=1) * yc.norm(dim=1) + eps),
+    }
+    return {k: v.mean(dim=1).cpu().numpy() for k, v in out.items()}
 
 
 def main() -> None:
@@ -85,7 +105,7 @@ def main() -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     header = ["checkpoint", "label", "kind", "train_arm", "eval_arm", "split", "ecg_id", "out_rmse_mv", "in_rmse_mv", "sev_mean", "sev_max_lead"] + [
         f"out_rmse_{n}" for n in LEADS
-    ]
+    ] + [f"{side}_{k}" for side in ("in", "out") for k in STANDARD]
     n_rows = 0
     t0 = time.perf_counter()
     n_per_arm = (len(eval_df) + int(args.batch_size) - 1) // int(args.batch_size)
@@ -125,6 +145,7 @@ def main() -> None:
                 lead_sev = torch.as_tensor(gt["lead"]).float()  # (B, T, 12)
                 sev_mean = lead_sev.mean(dim=(1, 2)).cpu().numpy()
                 sev_max = lead_sev.mean(dim=1).max(dim=1).values.cpu().numpy()
+                in_std = standard_metrics(clean_mv, stage3 * norm_scale + norm_median)
                 for m in models:
                     torch.manual_seed(mc_seed)  # same MC-dropout draw for every checkpoint
                     recon, _rel = m.run(stage3, clean_norm)
@@ -133,10 +154,12 @@ def main() -> None:
                         raise RuntimeError(f"Non-finite output: checkpoint={m.name} arm={arm} batch={bi}")
                     out_rmse = _rmse_per_record(err).cpu().numpy()
                     lead_rmse = torch.sqrt((err.double() ** 2).mean(dim=1)).cpu().numpy()  # (B, 12)
+                    out_std = standard_metrics(clean_mv, recon * norm_scale + norm_median)
                     for j, ecg_id in enumerate(batch["ecg_ids"]):
                         writer.writerow(
                             [m.name, m.label, m.kind, m.train_arm, arm, args.split, int(ecg_id), f"{out_rmse[j]:.6f}", f"{in_rmse[j]:.6f}",
                              f"{sev_mean[j]:.5f}", f"{sev_max[j]:.5f}"] + [f"{v:.6f}" for v in lead_rmse[j]]
+                            + [f"{in_std[k][j]:.6f}" for k in STANDARD] + [f"{out_std[k][j]:.6f}" for k in STANDARD]
                         )
                         n_rows += 1
                 done_batches += 1

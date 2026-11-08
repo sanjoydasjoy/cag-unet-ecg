@@ -1,6 +1,6 @@
 """Train the Stage 2 -> Stage 7 pipeline (M0/M1/M2) under the locked protocol.
 
-Locked rules implemented here (docs/RESEARCH_LOCK.md, WORK_PLAN Phase 2):
+Rules implemented here:
 - data: frozen manifests (clean_train / clean_val), never raw folds
 - noise: NSTDB time segments matched to the split (train noise for training, val noise for validation)
 - validation corruption fixed per record across epochs
@@ -130,6 +130,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--warmup-steps", type=int, default=200, help="Optimizer steps of linear LR warm-up")
     ap.add_argument("--early-stop-patience", type=int, default=5,
                     help="Stop after this many epochs without >0.2%% val RMSE improvement (0 = off; plateau schedule)")
+    ap.add_argument("--anneal-epochs", type=int, default=0,
+                    help="With --resume: continue from the checkpoint for this many epochs with a cosine LR decay to 1%% of the "
+                         "current LR (final low-LR phase; early stopping off).")
     ap.add_argument("--max-hours", type=float, default=0.0,
                     help="Time budget: stop before an epoch that would exceed it (0 = none); resumable with --resume")
     ap.add_argument("--scheduler-step-size", type=int, default=1)
@@ -144,12 +147,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--num-workers", type=int, default=0, help="DataLoader workers for reading PTB-XL records")
     ap.add_argument("--ablate-u-zero", action="store_true", help="Set Stage 4 uncertainty maps to zero before Stage 5")
     ap.add_argument("--ablate-film-off", action="store_true", help="Disable FiLM (gamma=1, beta=0)")
-    ap.add_argument("--backbone", choices=["v1", "v2"], default=None, help="Override model.backbone from the config")
+    ap.add_argument("--backbone", choices=["v1", "v2", "u1"], default=None, help="Override model.backbone from the config")
     ap.add_argument("--d-model", type=int, default=None, help="Override model.d_model (encoder width; multiple of 8)")
     ap.add_argument(
         "--reliability-head",
         action="store_true",
-        help="Enable the supervised lead/electrode reliability head and condition the encoder on it (WORK_PLAN 4.1-4.2)",
+        help="Enable the supervised lead/electrode reliability head and condition the encoder on it",
     )
     ap.add_argument("--val-advanced-metrics", action="store_true", help="Also run morphology/fiducial/frequency metrics on validation (slow)")
     ap.add_argument("--eval-lead-index", type=int, default=1, help="0-based lead for advanced metrics")
@@ -233,7 +236,7 @@ def main() -> None:
 
     run_config = {
         "run_id": run_id,
-        "protocol": "RESEARCH_LOCK v1 / Phase 2 pipeline",
+        "protocol": "train-to-convergence v1",
         "args": vars(args),
         "base_seed": base_seed,
         "model_variant": str(args.model_variant),
@@ -289,6 +292,13 @@ def main() -> None:
         best_epoch = int(extra.get("best_epoch", -1))
         start_epoch = int(payload["epoch"]) + 1
         stopper_state = extra.get("early_stopper")
+        if int(args.anneal_epochs) > 0:
+            if not hasattr(trainer.scheduler, "begin_anneal"):
+                raise SystemExit("--anneal-epochs needs --schedule plateau")
+            trainer.scheduler.begin_anneal(int(args.anneal_epochs))
+            args.epochs = start_epoch + int(args.anneal_epochs)
+            args.early_stop_patience = 0
+            stopper_state = None
         if extra.get("scaler") and trainer.amp_enabled:
             trainer.scaler.load_state_dict(extra["scaler"])
         _restore_rng_state(extra.get("rng", {}))
@@ -455,6 +465,8 @@ def main() -> None:
                 stop_reason = "early_stopping"
                 _log(flog, f"Early stopping: no >0.2% val improvement for {stopper.patience} epochs (best epoch {best_epoch + 1}).")
                 break
+            if int(args.anneal_epochs) > 0 and epoch + 1 >= int(args.epochs):
+                stop_reason = "anneal_tail"
             if epoch + 1 < int(args.epochs) and out_of_time(time.perf_counter() - t_start, row["epoch_seconds"], float(args.max_hours)):
                 stop_reason = "time_budget"
                 _log(flog, f"Time budget of {args.max_hours} h reached after epoch {epoch + 1}: NOT converged; resume with --resume.")
@@ -469,7 +481,7 @@ def main() -> None:
         "base_seed": base_seed,
         "epochs_completed": len(history),
         "stop_reason": stop_reason,
-        "converged": stop_reason == "early_stopping",
+        "converged": stop_reason in ("early_stopping", "anneal_tail"),
         "schedule": str(args.schedule),
         "checkpoint_metric": CHECKPOINT_METRIC,
         "best_epoch": best_epoch,

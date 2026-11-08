@@ -1,4 +1,4 @@
-"""Realism of the corruption arms vs real noisy PTB-XL records (WORK_PLAN 3.9).
+"""Realism of the corruption arms vs real noisy PTB-XL records.
 
 Real set:      realnoise_test (fold-10 records with noise annotations, no pacemaker).
 Synthetic set: clean_test records corrupted by each arm (NSTDB *test* noise segment), severity-matched to the real set.

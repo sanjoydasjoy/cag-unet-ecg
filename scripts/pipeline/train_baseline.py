@@ -8,6 +8,8 @@ Loss: MSE in Stage 3 space (the baselines' own standard loss).
 
 Models:
   unet12    multi-lead 1D U-Net control baseline (517 K parameters)
+  unet12_rel  the same U-Net plus supervised lead/electrode reliability heads (multi-task; loss = MSE + the proposed
+            model's reliability BCE terms with the same weights)
   cbam_dae  CBAM-DAE (Chorney et al., BSPC 2023), faithful port, applied per lead on 512-sample windows (217 K)
 
 Outputs: <output-dir>/<run_id>/ with run_config.json, epoch_metrics.csv, best_model.pt, last_model.pt, run_summary.json.
@@ -78,6 +80,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--mode", choices=list(TRAIN_MODES), required=True, help="Stage 2 corruption arm (mixed = union)")
     ap.add_argument("--epochs", type=int, default=40, help="Epoch cap (training normally ends by early stopping)")
     ap.add_argument("--early-stop-patience", type=int, default=5)
+    ap.add_argument("--anneal-epochs", type=int, default=0,
+                    help="With --resume: continue for this many epochs with a cosine LR decay to 1%% of the current LR "
+                         "(final low-LR phase, early stopping off; same rule as train_stage2_to_stage7.py)")
     ap.add_argument("--max-hours", type=float, default=0.0, help="Time budget (0 = none); resumable with --resume")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--steps-per-epoch", type=int, default=0, help="Cap training batches per epoch (0 = full clean_train)")
@@ -93,6 +98,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--output-dir", type=str, required=True)
     ap.add_argument("--run-id", type=str, required=True)
     ap.add_argument("--resume", type=str, default=None, help="Resume from last_model.pt of the same run")
+    ap.add_argument("--stage2-override", type=str, default=None,
+                    help='JSON merged into the arm config (simulator component ablation)')
     return ap
 
 
@@ -108,6 +115,17 @@ def main() -> None:
     cfg, paths = load_config()
     settings = RuntimeSettings.from_config(cfg)
     stage2_config = stage2_config_for(cfg, args.mode)
+    if args.stage2_override:
+        import copy
+
+        def _merge(a: dict, b: dict) -> dict:
+            out = copy.deepcopy(a)
+            for k, v in b.items():
+                out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+            return out
+
+        stage2_config = _merge(stage2_config, json.loads(args.stage2_override))
+        print("stage2 override:", args.stage2_override, flush=True)
     device = resolve_device(args.device)
 
     run_dir = Path(args.output_dir) / args.run_id
@@ -125,6 +143,8 @@ def main() -> None:
     )
     model, model_meta = build_baseline_module(args.model)
     model = model.to(device)
+    with_rel = hasattr(model, "forward_with_reliability")
+    w_lead, w_electrode = settings.loss_weights.reliability_lead, settings.loss_weights.reliability_electrode
     n_train_batches = (len(train_ds) + args.batch_size - 1) // args.batch_size
     if args.steps_per_epoch > 0:
         n_train_batches = min(n_train_batches, int(args.steps_per_epoch))
@@ -148,6 +168,10 @@ def main() -> None:
         history, best_value, best_epoch = list(payload["history"]), float(payload["best_value"]), int(payload["best_epoch"])
         stopper = EarlyStopper.from_state(payload.get("early_stopper"), patience=int(args.early_stop_patience))
         start_epoch = int(payload["epoch"]) + 1
+        if int(args.anneal_epochs) > 0:
+            scheduler.begin_anneal(int(args.anneal_epochs))
+            args.epochs = start_epoch + int(args.anneal_epochs)
+            args.early_stop_patience = 0
         if start_epoch >= int(args.epochs):
             raise SystemExit(f"Checkpoint already finished epoch {start_epoch - 1}; nothing to resume.")
     else:
@@ -180,16 +204,25 @@ def main() -> None:
                                        stage2_config=stage2_config, max_steps=int(args.steps_per_epoch)):
                 with torch.no_grad():
                     if "prepared" in batch:  # computed in DataLoader workers (identical values, parallel)
-                        clean_mv, _, clean_norm, stage3, offset, scale, _gt = graph.prepared_to_device(batch["prepared"])
+                        clean_mv, _, clean_norm, stage3, offset, scale, gt = graph.prepared_to_device(batch["prepared"])
                     else:
-                        clean_mv, _, clean_norm, stage3, offset, scale = graph._stage2_stage3(
+                        clean_mv, _, clean_norm, stage3, offset, scale, gt = graph._stage2_stage3(
                             batch["clean_ecg"].to(device), args.mode, batch_seed(batch), stage2_config,
-                            noise_split=batch["noise_split"],
+                            noise_split=batch["noise_split"], return_gt=True,
                         )
                 optimizer.zero_grad(set_to_none=True)
                 with autocast_context(device, enabled=amp, dtype=torch.float16):
-                    pred = model(stage3)
+                    if with_rel:
+                        pred, lead_logits, electrode_logits = model.forward_with_reliability(stage3)
+                    else:
+                        pred = model(stage3)
                 loss = torch.mean((pred.float() - clean_norm) ** 2)
+                if with_rel:
+                    loss = loss + w_lead * torch.nn.functional.binary_cross_entropy_with_logits(lead_logits.float(), gt["lead"])
+                    mask = gt["electrode_mask"]
+                    if bool(mask.any().item()):
+                        loss = loss + w_electrode * torch.nn.functional.binary_cross_entropy_with_logits(
+                            electrode_logits.float()[mask], gt["electrode"][mask])
                 if not bool(torch.isfinite(loss)):
                     n_skipped += 1
                     consecutive += 1
@@ -218,9 +251,15 @@ def main() -> None:
                 n_mv += int(err.numel())
                 loss_sum += float(loss.detach())
                 n_steps += 1
+                if n_steps % 100 == 0:  # progress line: speed and minutes left in the epoch (the notebook watchdog relies on it)
+                    sec = (time.perf_counter() - t0) / n_steps
+                    print(f"Epoch {epoch + 1}/{args.epochs} Step {n_steps}/{n_train_batches} | loss={loss_sum / n_steps:.4f} | "
+                          f"lr={optimizer.param_groups[0]['lr']:.2e} | {sec:.2f} s/step | ETA epoch "
+                          f"{sec * (n_train_batches - n_steps) / 60:.1f} min", flush=True)
             if n_steps == 0:
                 raise RuntimeError("All training batches were non-finite.")
             model.eval()
+            print(f"[val] Epoch {epoch + 1}/{args.epochs} started ({n_val_batches} steps)", flush=True)
             val = evaluate_baseline_one_epoch(
                 runtime_graph=graph,
                 denoiser=lambda x: model(x).float(),
@@ -263,6 +302,8 @@ def main() -> None:
                 stop_reason = "early_stopping"
                 print(f"Early stopping: no >0.2% val improvement for {stopper.patience} epochs (best epoch {best_epoch + 1}).", flush=True)
                 break
+            if int(args.anneal_epochs) > 0 and epoch + 1 >= int(args.epochs):
+                stop_reason = "anneal_tail"
             if epoch + 1 < int(args.epochs) and out_of_time(time.perf_counter() - t_start, row["epoch_seconds"], float(args.max_hours)):
                 stop_reason = "time_budget"
                 print(f"Time budget of {args.max_hours} h reached after epoch {epoch + 1}: NOT converged; resume with --resume.", flush=True)
@@ -270,7 +311,7 @@ def main() -> None:
 
     summary = {"run_id": args.run_id, "model_type": args.model, "mode": args.mode, "train_arm": args.mode,
                "base_seed": base_seed, "epochs_completed": len(history), "stop_reason": stop_reason,
-               "converged": stop_reason == "early_stopping", "checkpoint_metric": CHECKPOINT_METRIC,
+               "converged": stop_reason in ("early_stopping", "anneal_tail"), "checkpoint_metric": CHECKPOINT_METRIC,
                "best_epoch": best_epoch, "best_val_rmse_mv": best_value,
                "checkpoint": str(best_path.resolve()) if best_path.exists() else str(last_path.resolve()),
                "metrics_csv": str(metrics_csv.resolve()), "run_dir": str(run_dir.resolve())}

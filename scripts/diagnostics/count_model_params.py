@@ -27,7 +27,7 @@ def count(module: torch.nn.Module) -> int:
 
 def main() -> None:
     print(f"{'backbone':<8} {'width':>5} {'rel':>4} {'variant':<7} {'Stage4':>9} {'Stage5':>9} {'Stage6':>8} {'Total':>9}")
-    for backbone in ("v1", "v2"):
+    for backbone in ("v1", "v2", "u1"):
         for width in (128, 192, 256):
             for rel in (False, True):
                 settings = dataclasses.replace(RuntimeSettings(), backbone=backbone, d_model=width, reliability_head=rel)

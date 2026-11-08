@@ -1,10 +1,10 @@
-"""Build the frozen PTB-XL split manifests once (WORK_PLAN 1.2).
+"""Build the frozen PTB-XL split manifests once.
 
 Usage (from ecg_thesis/):
     python scripts/data/build_split_manifests.py
 
 Writes data/splits/<split>.csv and data/splits/MANIFEST_INFO.json. Refuses to run
-again once manifests exist; regeneration needs approval logged in RESEARCH_LOCK.md.
+again once manifests exist; pass --overwrite to rebuild them.
 """
 
 from __future__ import annotations

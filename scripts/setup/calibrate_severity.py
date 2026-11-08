@@ -1,8 +1,8 @@
-"""Measure the additive arm's total-corruption SNR distribution on clean_train (WORK_PLAN 3.7).
+"""Measure the additive arm's total-corruption SNR distribution on clean_train.
 
 Writes data/calibration/severity_additive_train.json (101 quantiles). The dipole and electrode arms draw
 their additive-artifact SNR from this table so that all arms have matched severity. Frozen like the split
-manifests: refuses to overwrite unless --overwrite (needs approval logged in RESEARCH_LOCK.md).
+manifests: refuses to overwrite unless --overwrite .
 
 Usage (from ecg_thesis/):
     python scripts/setup/calibrate_severity.py --n-records 1000
@@ -37,7 +37,7 @@ WIDE_MIXTURE = {
 
 
 def write_wide_table(overwrite: bool) -> None:
-    """Severity used by all arms from the research-lock update of 2026-10-10.
+    """Severity table used by all arms.
 
     Real annotated-noisy PTB-XL records are mild: their estimated total SNR spans ~2 dB (noisiest 5 %) to
     above ~15 dB (median), so 70 % of draws are real-like (5-30 dB). 30 % keep the harsh regime of the original

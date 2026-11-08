@@ -1,4 +1,4 @@
-"""Run a trained checkpoint on REAL recordings (no clean reference, no Stage 2) — WORK_PLAN 2.2.
+"""Run a trained checkpoint on REAL recordings (no clean reference, no Stage 2) —
 
 Default split: realnoise_test (PTB-XL fold-10 records with noise annotations, no pacemaker).
 Per record it saves: Stage 4 lead corruption probabilities, amplitude summaries, and

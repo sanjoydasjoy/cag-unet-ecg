@@ -1,4 +1,4 @@
-"""Model selection (RESEARCH_LOCK Section 4, "Model selection protocol", step A) - run BEFORE any test-set evaluation.
+"""Model selection - run BEFORE any test-set evaluation.
 
 For each candidate (backbone, width) the proposed configuration (M2 + reliability head, electrode arm) is trained with
 identical data, seed and schedule, then scored on VALIDATION data only:
@@ -9,7 +9,7 @@ Pre-registered rule: lowest primary RMSE wins; if a candidate with FEWER paramet
 RMSE, the smaller one is chosen. realnoise_test / clean_test are never touched here.
 
 Outputs: outputs/model_selection/<timestamp>/selection.json, selection.md and one run folder per candidate.
-After selection, freeze the winner in configs/default.yaml (model.backbone, model.d_model) and log it in RESEARCH_LOCK.md.
+After selection, freeze the winner in configs/default.yaml (model.backbone, model.d_model) .
 
 Example (Kaggle):
   python -u scripts/experiments/run_model_selection.py --epochs 3 --batch-size 8 --num-workers 2
@@ -148,7 +148,7 @@ def main() -> None:
         print(json.dumps(rows, indent=2))
         return
     decision = select(rows)
-    result = {"protocol": "RESEARCH_LOCK model selection step A (validation data only)", "args": vars(args),
+    result = {"protocol": "model selection on validation data only", "args": vars(args),
               "candidates": rows, "decision": decision}
     (out / "selection.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     lines = ["| candidate | params | val RMSE mV (primary) | val RMSE mV (secondary) | real-input finite |", "|---|---|---|---|---|"]
