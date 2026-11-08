@@ -5,7 +5,7 @@ from typing import Any
 
 import torch
 
-# v4: model fixes of 2026-10-11 (only-used modules, residual learned FiLM, artifact-aware Stage 6,
+# v4 (only-used modules, residual learned FiLM, artifact-aware Stage 6,
 #     dilated Stage 4, backbone/d_model in runtime_settings). v3 and older checkpoints are not loadable.
 CONTRACT_VERSION = "stage2-stage7-locked-v4"
 LEGACY_CONTRACTS: set[str] = set()

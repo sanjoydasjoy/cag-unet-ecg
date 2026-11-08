@@ -1,4 +1,4 @@
-"""Limb-lead consistency (Einthoven / Goldberger) residuals, WORK_PLAN 6.8.
+"""Limb-lead consistency (Einthoven / Goldberger) residuals
 
 For a physically valid 12-lead ECG in mV (lead order I, II, III, aVR, aVL, aVF, V1-V6):
     III = II - I,  aVR = -(I + II)/2,  aVL = I - II/2,  aVF = II - I/2

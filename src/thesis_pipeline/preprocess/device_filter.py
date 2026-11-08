@@ -1,4 +1,4 @@
-"""Device-matched front-end filtering (WORK_PLAN 1.4).
+"""Device-matched front-end filtering.
 
 Matches the external cohort's acquisition settings (EDAN SE-12: 0.67-75 Hz,
 50 Hz notch) so PTB-XL training data, synthetic corruption, real-noise test

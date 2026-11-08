@@ -54,6 +54,32 @@ class WarmupThenPlateauTest(unittest.TestCase):
         self.assertEqual(sch2.bad_epochs, sch.bad_epochs)
 
 
+class AnnealTailTest(unittest.TestCase):
+    def test_cosine_tail_from_current_lr_to_one_percent_and_state_roundtrip(self) -> None:
+        opt = _opt()
+        sch = WarmupThenPlateau(opt, warmup_steps=0)
+        sch.epoch_end(1.0)
+        for _ in range(3):  # plateau: one halving
+            sch.epoch_end(1.0)
+        self.assertAlmostEqual(opt.param_groups[0]["lr"], 5e-4)
+        sch.begin_anneal(4)
+        self.assertAlmostEqual(opt.param_groups[0]["lr"], 5e-4)  # first tail epoch starts at the current LR
+        lrs = []
+        for _ in range(4):
+            sch.epoch_end(0.5)  # metric must not matter in the tail
+            lrs.append(opt.param_groups[0]["lr"])
+        self.assertTrue(all(a > b for a, b in zip(lrs, lrs[1:])))
+        self.assertAlmostEqual(lrs[-1], 5e-4 * 0.01, places=9)
+        other = WarmupThenPlateau(_opt(), warmup_steps=0)
+        other.load_state_dict(sch.state_dict())
+        self.assertEqual((other.anneal_total, other.anneal_done), (4, 4))
+
+    def test_old_checkpoint_state_without_anneal_keys_still_loads(self) -> None:
+        sch = WarmupThenPlateau(_opt(), warmup_steps=0)
+        state = {k: v for k, v in sch.state_dict().items() if not k.startswith("anneal")}
+        WarmupThenPlateau(_opt(), warmup_steps=0).load_state_dict(state)
+
+
 class EarlyStopperTest(unittest.TestCase):
     def test_stops_after_patience_and_ignores_tiny_gains(self) -> None:
         s = EarlyStopper(patience=3, min_rel_improvement=0.01)

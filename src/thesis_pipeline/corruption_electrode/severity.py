@@ -1,4 +1,4 @@
-"""Severity matching across noise arms (WORK_PLAN 3.7) and ground-truth severity maps (3.4).
+"""Severity matching across noise arms and ground-truth severity maps (3.4).
 
 Matching: the additive arm's *total* corruption SNR distribution (10 log10 P_clean / P_(corrupted-clean) over all
 leads, structural dropout included) is measured once on clean_train and stored as a quantile table. The

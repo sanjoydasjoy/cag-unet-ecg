@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -102,6 +103,7 @@ def train_one_epoch(
     trainer.runtime_graph.encoder.train()
     if show_progress and epoch_label:
         log_live(f"[train] {epoch_label} started ({total_steps or '?'} steps)")
+    t_epoch0 = time.perf_counter()
     loss_total = 0.0
     metric_keys = ("pcc", "corr", "rmse", "prd", "mae", "snr", "snr_imp")
     metrics_accum: dict[str, float] = {k: 0.0 for k in metric_keys}
@@ -183,7 +185,10 @@ def train_one_epoch(
                 gpu_mem_mb = 0.0
             step_label = f"{step_idx}/{total_steps}" if total_steps is not None else f"{step_idx}/?"
             prefix = f"{epoch_label} " if epoch_label else ""
-            log_live(f"{prefix}Step {step_label} | loss={loss_val:.4f} | lr={lr:.2e} | gpu_mem={gpu_mem_mb:.0f} MB")
+            sec_step = (time.perf_counter() - t_epoch0) / step_idx
+            eta = f" | ETA epoch {sec_step * (total_steps - step_idx) / 60:.1f} min" if total_steps else ""
+            log_live(f"{prefix}Step {step_label} | loss={loss_val:.4f} | lr={lr:.2e} | gpu_mem={gpu_mem_mb:.0f} MB"
+                     f" | {sec_step:.2f} s/step{eta}")
 
     if pending > 0 and not _optimizer_step(trainer, loop_cfg):
         n_skipped_steps += 1

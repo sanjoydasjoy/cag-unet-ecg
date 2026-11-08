@@ -1,4 +1,4 @@
-"""Stochastic electrode-skin contact state (WORK_PLAN 3.2).
+"""Stochastic electrode-skin contact state.
 
 All parameters below are PARAMETRIC choices (documented ranges, not fitted to hardware):
 - body motion: a shared two-state (rest/active) Markov envelope driving all electrodes with per-electrode

@@ -14,7 +14,7 @@ from thesis_pipeline.pipeline.tensor_layout import assert_time_lead, to_time_lea
 # Stage 2 corruption arms: additive NSTDB ("baseline"), latent-coupled additive ("latent"),
 # dipole-correlated ("dipole") and electrode-physics ("electrode").
 STAGE2_MODES: tuple[str, ...] = ("baseline", "latent", "dipole", "electrode")
-# Training-only arm (RESEARCH_LOCK change log 2026-10-26): every record is corrupted by ONE of the pure arms, chosen
+# Training-only arm: every record is corrupted by ONE of the pure arms, chosen
 # uniformly from its own seed, so the model sees all noise structures. Evaluation always uses the pure arms.
 MIXED_MODE = "mixed"
 MIXED_ARMS: tuple[str, ...] = ("baseline", "dipole", "electrode")

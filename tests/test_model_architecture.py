@@ -1,4 +1,4 @@
-"""Architecture tests for the model fixes of 2026-10-11 and the v2 backbone (small tensors, CPU, bounded RAM)."""
+"""Architecture tests for the model variants and backbones (small tensors, CPU, bounded RAM)."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def _encoder(variant: str, backbone: str, rel: bool = False) -> FailureAwareEnco
 
 class TestEncoder(unittest.TestCase):
     def test_every_parameter_is_used(self) -> None:
-        for backbone in ("v1", "v2"):
+        for backbone in ("v1", "v2", "u1"):
             for rel in (False, True):
                 for variant in ("m0", "m1", "m2"):
                     enc = _encoder(variant, backbone, rel)
@@ -78,7 +78,7 @@ class TestEncoder(unittest.TestCase):
             self.assertFalse(any(n.startswith("m2_") for n in names), variant)
 
     def test_film_is_identity_at_initialisation(self) -> None:
-        for backbone in ("v1", "v2"):
+        for backbone in ("v1", "v2", "u1"):
             enc = _encoder("m2", backbone).eval()
             s5 = Stage5Inputs(ecg_tensor=torch.randn(2, 160, 12), uncertainty_outputs=_stage4_outputs(2, 160, False))
             with torch.no_grad():
@@ -119,6 +119,29 @@ class TestEncoder(unittest.TestCase):
         with torch.no_grad():
             _, z = enc.encode(s5)
         self.assertEqual(tuple(z.shape), (300, SMALL))
+
+    def test_u1_shapes_for_any_length(self) -> None:
+        for variant, rel in (("m0", False), ("m1", True), ("m2", True)):
+            enc = _encoder(variant, "u1", rel=rel).eval()
+            self.assertFalse(hasattr(enc, "transformer"))
+            for t in (203, 400, 1001):
+                s5 = Stage5Inputs(ecg_tensor=torch.randn(2, t, 12), uncertainty_outputs=_stage4_outputs(2, t, rel))
+                with torch.no_grad():
+                    _, z = enc.encode(s5)
+                self.assertEqual(tuple(z.shape), (2, t, SMALL))
+                self.assertTrue(bool(torch.isfinite(z).all()))
+
+    def test_u1_trunk_matches_the_unet_baseline(self) -> None:
+        from sota_baselines.unet12.model import UNet12
+
+        enc = FailureAwareEncoderTorch(d_model=128, model_variant="m0", backbone="u1")
+        head = ArtifactAwareReconstructionHead(d_model=128)
+        trunk = sum(p.numel() for n, p in enc.named_parameters() if n.startswith(("u_enc", "u_down", "u_up", "u_dec")))
+        plain = UNet12()
+        plain_trunk = sum(p.numel() for n, p in plain.named_parameters() if not n.startswith("out."))
+        self.assertEqual(trunk, plain_trunk)  # identical U-Net trunk; only the Stage 6 head and projection differ
+        total = sum(p.numel() for p in enc.parameters()) + sum(p.numel() for p in head.parameters())
+        self.assertLess(abs(total - 517_292) / 517_292, 0.05)
 
     def test_v2_uses_positional_information(self) -> None:
         enc = _encoder("m0", "v2").eval()
@@ -217,19 +240,20 @@ class TestSettingsAndTrainer(unittest.TestCase):
             )
 
     @unittest.skipUnless(_HAS_NOISE, "noise pools not available")
-    def test_full_runtime_v2_trains_one_step(self) -> None:
-        settings = dataclasses.replace(RuntimeSettings(), backbone="v2", d_model=SMALL, reliability_head=True)
-        graph = FailureAwarePhysioPipelineTorch(
-            fs_hz=500.0, noise_pools_dir=_PATHS.noise_pools_dir, device=torch.device("cpu"), model_variant="m2", settings=settings
-        )
-        head = build_reconstruction_head(settings, "m2")
-        rng = np.random.default_rng(0)
-        x = torch.as_tensor(rng.normal(0, 0.3, (1, 1000, 12)), dtype=torch.float32)
-        state = graph.run_with_model(x, head, mode="electrode", seed=[3], stage2_config=_CFG["corruption"]["electrode"], noise_split="train")
-        loss = state.stage7_loss_system["loss_total"]
-        loss.backward()
-        self.assertTrue(bool(torch.isfinite(loss)))
-        self.assertNotIn("loss_task_consistency", state.stage7_loss_system)
+    def test_full_runtime_trains_one_step(self) -> None:
+        for backbone in ("v2", "u1"):
+            settings = dataclasses.replace(RuntimeSettings(), backbone=backbone, d_model=SMALL, reliability_head=True)
+            graph = FailureAwarePhysioPipelineTorch(
+                fs_hz=500.0, noise_pools_dir=_PATHS.noise_pools_dir, device=torch.device("cpu"), model_variant="m2", settings=settings
+            )
+            head = build_reconstruction_head(settings, "m2")
+            rng = np.random.default_rng(0)
+            x = torch.as_tensor(rng.normal(0, 0.3, (1, 1000, 12)), dtype=torch.float32)
+            state = graph.run_with_model(x, head, mode="electrode", seed=[3], stage2_config=_CFG["corruption"]["electrode"], noise_split="train")
+            loss = state.stage7_loss_system["loss_total"]
+            loss.backward()
+            self.assertTrue(bool(torch.isfinite(loss)), backbone)
+            self.assertNotIn("loss_task_consistency", state.stage7_loss_system)
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA not available")

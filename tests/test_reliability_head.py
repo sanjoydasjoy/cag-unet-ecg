@@ -1,4 +1,4 @@
-"""Reliability head, ground-truth plumbing and realism-analysis tests (WORK_PLAN 4.1-4.3, 3.9)."""
+"""Reliability head, ground-truth plumbing and realism-analysis tests."""
 
 from __future__ import annotations
 

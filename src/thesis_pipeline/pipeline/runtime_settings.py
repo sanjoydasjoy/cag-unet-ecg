@@ -1,4 +1,4 @@
-"""Runtime settings shared by every model variant and baseline (WORK_PLAN 2.3, 2.4).
+"""Runtime settings shared by every model variant and baseline.
 
 ``configs/default.yaml`` is the single source of truth; these dataclass defaults
 mirror it so code paths that build a pipeline without a config stay consistent.
@@ -38,7 +38,7 @@ class LossWeights:
         return cls(**{k: float(v) for k, v in cfg.items()})
 
 
-BACKBONES: tuple[str, ...] = ("v1", "v2")
+BACKBONES: tuple[str, ...] = ("v1", "v2", "u1")
 
 
 @dataclass(frozen=True)

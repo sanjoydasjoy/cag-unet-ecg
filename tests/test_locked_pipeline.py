@@ -1,4 +1,4 @@
-"""Regression tests for the RESEARCH_LOCK pipeline rules (WORK_PLAN Phases 1-2)."""
+"""Regression tests for the pipeline rules."""
 
 from __future__ import annotations
 

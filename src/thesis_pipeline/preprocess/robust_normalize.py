@@ -1,4 +1,4 @@
-"""Reference-free robust normalization (Stage 3, WORK_PLAN 2.1).
+"""Reference-free robust normalization (Stage 3).
 
 Statistics come ONLY from the observed (possibly corrupted) input, so the same
 transform is available at deployment where no clean signal exists.

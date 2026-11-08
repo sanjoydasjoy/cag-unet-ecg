@@ -1,4 +1,4 @@
-"""Electrode-physics and dipole-correlated corruption arms (WORK_PLAN 3.3-3.8).
+"""Electrode-physics and dipole-correlated corruption arms.
 
 Electrode arm:  clean leads -> 9 electrode potentials (WCT = 0 gauge) -> [reversal] -> + per-electrode artifacts
                 -> [lead-off blending] -> exact projection of the potential change back to 12 leads.

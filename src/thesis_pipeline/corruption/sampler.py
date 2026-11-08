@@ -7,7 +7,7 @@ from typing import Protocol
 
 import numpy as np
 
-# Contiguous time segments of every NSTDB trace (WORK_PLAN 1.1). Windows are drawn
+# Contiguous time segments of every NSTDB trace. Windows are drawn
 # entirely inside one segment, so train/val/test never share a noise sample.
 NOISE_SPLIT_FRACTIONS: dict[str, tuple[float, float]] = {
     "train": (0.0, 0.70),

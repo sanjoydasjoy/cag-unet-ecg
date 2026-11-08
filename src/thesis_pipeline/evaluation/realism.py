@@ -1,4 +1,4 @@
-"""Simulator realism analysis against real noisy recordings (WORK_PLAN 3.9).
+"""Simulator realism analysis against real noisy recordings.
 
 Noise cannot be observed directly in a real recording, so the same estimator is applied to every record, real or
 synthetic: residual = ECG minus its beat-synchronous median template. Because the estimator is identical, its biases

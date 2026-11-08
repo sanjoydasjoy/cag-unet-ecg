@@ -1,4 +1,4 @@
-"""Physics and reproducibility tests for the electrode and dipole corruption arms (WORK_PLAN 3.8)."""
+"""Physics and reproducibility tests for the electrode and dipole corruption arms."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Per-electrode artifact generators (WORK_PLAN 3.3). Every generator returns a (T, 9) array in the
+"""Per-electrode artifact generators. Every generator returns a (T, 9) array in the
 electrode-potential domain at arbitrary (unit) scale; the engine scales components to a target SNR.
 
 Waveform sources are real NSTDB recordings (em = electrode motion, ma = muscle artifact, bw = baseline wander),

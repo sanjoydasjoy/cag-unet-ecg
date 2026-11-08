@@ -10,8 +10,13 @@ Backbones:
   v1  thesis backbone: conv stem at full resolution, Transformer over all T samples (no positional encoding).
   v2  conv stem, 4x strided downsampling, sinusoidal positional encoding, Transformer over T/4 tokens,
       nearest-neighbour upsampling with a full-resolution skip connection (U-Net-style). Attention cost is 16x lower.
+  u1  convolutional U-Net trunk (the same 4-level design and widths as the U-Net control baseline,
+      sota_baselines.unet12), no Transformer; the M2 FiLM acts on the bottleneck features (8x downsampled, receptive
+      field over several beats) and the full-resolution decoder output is projected to d_model for the Stage 6 head.
+      Isolates the artifact-aware parts (Stage 4 reliability, conditioning, reliability-weighted completion) on the
+      strongest plain baseline.
 
-Changes vs the thesis implementation (RESEARCH_LOCK change log 2026-10-11): modules a variant does not use are no
+Changes vs the thesis implementation: modules a variant does not use are no
 longer built (they inflated M0/M1 parameter counts by 52K); the fixed, non-learned input FiLM (which amplified the
 leads with higher uncertainty) is removed; the temporal FiLM is residual instead of multiplying features by a
 near-zero random gamma at initialisation.
@@ -29,8 +34,9 @@ if TYPE_CHECKING:  # annotation only: a runtime import would create the cycle pi
     from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
 
 Variant = Literal["m0", "m1", "m2"]
-Backbone = Literal["v1", "v2"]
+Backbone = Literal["v1", "v2", "u1"]
 DOWNSAMPLE = 4
+UNET_WIDTHS: tuple[int, ...] = (16, 32, 64, 128)  # = sota_baselines.unet12.DEFAULT_WIDTHS (u1 backbone)
 
 
 def sinusoidal_positions(length: int, d_model: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
@@ -87,7 +93,7 @@ class FailureAwareEncoderTorch(nn.Module):
         variant = str(model_variant).lower()
         if variant not in {"m0", "m1", "m2"}:
             raise ValueError(f"Unsupported model_variant: {model_variant}")
-        if backbone not in ("v1", "v2"):
+        if backbone not in ("v1", "v2", "u1"):
             raise ValueError(f"Unsupported backbone: {backbone}")
         if int(d_model) % int(nhead) != 0:
             raise ValueError(f"d_model={d_model} must be divisible by nhead={nhead}")
@@ -107,8 +113,15 @@ class FailureAwareEncoderTorch(nn.Module):
             self.m2_cond_proj = nn.Sequential(nn.Linear(self.cond_channels, self.n_leads), nn.Tanh())
             self.m2_cond_norm = nn.LayerNorm(self.n_leads)
             self.m2_cond_gate = nn.Sequential(nn.Linear(self.cond_channels, self.n_leads), nn.Sigmoid())
-            self.m2_film = _ResidualFiLM(self.cond_channels, self.d_model, stride=DOWNSAMPLE if backbone == "v2" else 1)
+            if backbone == "u1":
+                film_channels, film_stride = UNET_WIDTHS[-1], 2 ** (len(UNET_WIDTHS) - 1)
+            else:
+                film_channels, film_stride = self.d_model, (DOWNSAMPLE if backbone == "v2" else 1)
+            self.m2_film = _ResidualFiLM(self.cond_channels, film_channels, stride=film_stride)
 
+        if self.backbone == "u1":
+            self._build_u1()
+            return
         pad = conv_kernel // 2
         if self.backbone == "v1":
             self.temporal_conv = nn.Sequential(
@@ -143,6 +156,45 @@ class FailureAwareEncoderTorch(nn.Module):
         )
         self.transformer = nn.TransformerEncoder(layer, num_layers=num_layers)
         self.norm = nn.LayerNorm(self.d_model)
+
+    def _build_u1(self, kernel: int = 9) -> None:
+        from sota_baselines.unet12.model import _block  # same blocks as the U-Net control baseline
+
+        w = UNET_WIDTHS
+        self.u_factor = 2 ** (len(w) - 1)
+        self.u_enc, self.u_down = nn.ModuleList(), nn.ModuleList()
+        c_prev = self.encoder_input_channels
+        for i, c in enumerate(w):
+            self.u_enc.append(_block(c_prev, c, kernel))
+            if i < len(w) - 1:
+                self.u_down.append(nn.Conv1d(c, c, kernel_size=4, stride=2, padding=1))
+            c_prev = c
+        self.u_up, self.u_dec = nn.ModuleList(), nn.ModuleList()
+        for i in range(len(w) - 1, 0, -1):
+            self.u_up.append(nn.Conv1d(w[i], w[i - 1], kernel_size=5, padding=2))
+            self.u_dec.append(_block(2 * w[i - 1], w[i - 1], kernel))
+        self.u_proj = nn.Sequential(nn.Conv1d(w[0], self.d_model, kernel_size=1), nn.GELU())
+        self.norm = nn.LayerNorm(self.d_model)
+
+    def _encode_u1(self, xb: torch.Tensor, cond: torch.Tensor | None) -> torch.Tensor:
+        t0 = xb.shape[1]
+        pad = (-t0) % self.u_factor
+        if pad:  # replicate-pad time to a multiple of 2**levels (exact down/up path); cropped at the end
+            xb = torch.cat([xb, xb[:, -1:, :].expand(-1, pad, -1)], dim=1)
+            if cond is not None:
+                cond = torch.cat([cond, cond[:, -1:, :].expand(-1, pad, -1)], dim=1)
+        h = xb.transpose(1, 2)
+        skips = []
+        for i, block in enumerate(self.u_enc):
+            h = block(h)
+            if i < len(self.u_down):
+                skips.append(h)
+                h = self.u_down[i](h)
+        h = self._apply_film(h.transpose(1, 2), cond).transpose(1, 2)  # bottleneck (B, 128, T/8)
+        for up, dec in zip(self.u_up, self.u_dec):
+            h = up(h.repeat_interleave(2, dim=2))
+            h = dec(torch.cat([h, skips.pop()], dim=1))
+        return self.norm(self.u_proj(h).transpose(1, 2)[:, :t0, :])
 
     # -- conditioning map ------------------------------------------------------------------------
     def _conditioning(self, stage5_inputs: Stage5Inputs, batch: bool) -> torch.Tensor:
@@ -183,7 +235,9 @@ class FailureAwareEncoderTorch(nn.Module):
         if xb.shape[-1] != self.encoder_input_channels:
             raise ValueError(f"Input channel mismatch: expected {self.encoder_input_channels}, got {xb.shape[-1]}")
 
-        if self.backbone == "v1":
+        if self.backbone == "u1":
+            latent = self._encode_u1(xb, cond)
+        elif self.backbone == "v1":
             feats = self.temporal_conv(xb.transpose(1, 2)).transpose(1, 2)
             feats = self._apply_film(feats, cond)
             latent = self.norm(self.transformer(feats))

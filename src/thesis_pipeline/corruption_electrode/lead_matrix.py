@@ -1,4 +1,4 @@
-"""Exact electrode <-> 12-lead geometry (WORK_PLAN 3.1) and the dipole projection (3.5).
+"""Exact electrode <-> 12-lead geometry and the dipole projection (3.5).
 
 Electrodes: RA, LA, LL (limb), RL (right-leg ground, drives common mode only), V1-V6 (chest).
 Signal electrodes (9) carry potentials; RL is not measured.

@@ -71,6 +71,32 @@ class DivergenceGuardTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Training diverged"):
             train_one_epoch(trainer, [{} for _ in range(20)], cfg)
 
+    def test_progress_line_reports_speed_and_eta(self) -> None:
+        import contextlib
+        import io
+
+        model = torch.nn.Linear(12, 12)
+
+        def forward_batch(batch, enforce_contracts=True):
+            x = torch.randn(1, 20, 12)
+            y = model(x)
+            return {"loss_total": (y ** 2).mean(), "clean_tensor": x, "reconstructed_tensor": y, "corrupted_tensor": x,
+                    "clean_raw_tensor": x, "norm_scale": torch.ones(1, 1, 12), "norm_median": torch.zeros(1, 1, 12)}
+
+        trainer = SimpleNamespace(
+            model=model, runtime_graph=SimpleNamespace(encoder=torch.nn.Linear(2, 2), stage4_model=torch.nn.Linear(2, 2)),
+            optimizer=torch.optim.SGD(model.parameters(), lr=0.01), scheduler=None, device=torch.device("cpu"),
+            amp_enabled=False, forward_batch=forward_batch, backward_step=lambda loss: loss.backward(),
+            all_trainable_parameters=lambda: list(model.parameters()),
+        )
+        cfg = LoopConfig(grad_clip_norm=1.0, amp_enabled=False, amp_dtype=torch.float16, verbose_steps=True, log_every_n_steps=2)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            train_one_epoch(trainer, [{} for _ in range(4)], cfg, show_progress=True, total_steps=4, epoch_label="Epoch 1/1")
+        lines = [ln for ln in err.getvalue().splitlines() if "Step 2/4" in ln]
+        self.assertEqual(len(lines), 1, err.getvalue())
+        self.assertRegex(lines[0], r"s/step \| ETA epoch [0-9.]+ min")
+
     def test_parameters_finite_reports_offender(self) -> None:
         a, b, c = torch.nn.Linear(2, 2), torch.nn.Linear(2, 2), torch.nn.Linear(2, 2)
         trainer = SimpleNamespace(model=a, runtime_graph=SimpleNamespace(encoder=b, stage4_model=c))

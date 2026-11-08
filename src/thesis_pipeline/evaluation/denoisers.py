@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import torch
 
-BASELINE_TRAINABLE: tuple[str, ...] = ("unet12", "cbam_dae")
+BASELINE_TRAINABLE: tuple[str, ...] = ("unet12", "unet12_rel", "cbam_dae")
 
 
 def build_baseline_module(model_type: str, widths: tuple[int, ...] | None = None) -> tuple[torch.nn.Module, dict[str, Any]]:
@@ -23,6 +23,11 @@ def build_baseline_module(model_type: str, widths: tuple[int, ...] | None = None
 
         w = tuple(int(v) for v in (widths or DEFAULT_WIDTHS))
         return UNet12(widths=w), {"arch": "UNet12", "widths": list(w)}
+    if model_type == "unet12_rel":
+        from sota_baselines.unet12.model import DEFAULT_WIDTHS, UNet12Reliability
+
+        w = tuple(int(v) for v in (widths or DEFAULT_WIDTHS))
+        return UNet12Reliability(widths=w), {"arch": "UNet12Reliability", "widths": list(w)}
     if model_type == "cbam_dae":
         from sota_baselines.cbam_dae.model import CbamDaeFullRecord
 
@@ -75,13 +80,29 @@ def load_denoiser(path: Path, *, noise_pools_dir: Path, device: torch.device) ->
     module.load_state_dict(payload["model_state"])
     module = module.to(device).eval()
 
+    has_rel = hasattr(module, "forward_with_reliability")
+
     def run_b(stage3: torch.Tensor, clean_norm: torch.Tensor | None) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if has_rel:
+            recon, lead_logits, _electrode_logits = module.forward_with_reliability(stage3)
+            return recon.float(), torch.sigmoid(lead_logits.float())
         return module(stage3).float(), None
 
     return LoadedDenoiser(
         name=name, label=model_type, kind="baseline", train_arm=str(payload.get("mode", "unknown")), run=run_b,
-        has_reliability=False,
+        has_reliability=has_rel,
     )
+
+
+def _epochs_done(ckpt: Path) -> int:
+    """Epochs completed by the run a checkpoint belongs to (from its sibling run_summary.json; 0 if unknown)."""
+    import json
+
+    summary = Path(ckpt).parent / "run_summary.json"
+    try:
+        return int(json.loads(summary.read_text(encoding="utf-8")).get("epochs_completed", 0))
+    except (OSError, ValueError):
+        return 0
 
 
 def collect_checkpoints(roots: list[Path] | list[str], require: str | None = None) -> list[Path]:
@@ -95,7 +116,12 @@ def collect_checkpoints(roots: list[Path] | list[str], require: str | None = Non
             if require and require not in ck.parent.name:
                 continue
             if ck.parent.name in by_name:
-                print(f"duplicate run skipped: {ck} (already have {by_name[ck.parent.name]})", flush=True)
+                keep = by_name[ck.parent.name]
+                if _epochs_done(ck) > _epochs_done(keep):
+                    print(f"duplicate run: using the more-trained copy {ck} (not {keep})", flush=True)
+                    by_name[ck.parent.name] = ck
+                else:
+                    print(f"duplicate run skipped: {ck} (keeping {keep})", flush=True)
                 continue
             by_name[ck.parent.name] = ck
     if not by_name:

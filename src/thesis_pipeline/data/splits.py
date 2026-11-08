@@ -1,4 +1,4 @@
-"""Frozen PTB-XL split manifests (RESEARCH_LOCK.md Section 4, data rules).
+"""Frozen PTB-XL split manifests.
 
 Manifests are CSV files of ``ecg_id`` written once by
 ``scripts/data/build_split_manifests.py`` and verified by SHA-256 on every load,
@@ -101,7 +101,7 @@ def write_split_manifests(metadata: pd.DataFrame, splits_dir: Path, *, overwrite
     if info_path.exists() and not overwrite:
         raise FileExistsError(
             f"Split manifests already exist in {splits_dir}. They are frozen; "
-            "pass overwrite=True only with explicit approval recorded in RESEARCH_LOCK.md."
+            "pass overwrite=True to rebuild them."
         )
     splits_dir.mkdir(parents=True, exist_ok=True)
     frames = compute_split_frames(metadata)
