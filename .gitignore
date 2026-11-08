@@ -41,3 +41,17 @@ desktop.ini
 
 # Logs (if any land outside outputs/)
 *.log
+# Paper-ECG digitization: patient photos and everything derived from them stay local
+digitization/private/
+digitization/data/
+digitization/release/
+digitization/third_party/
+digitization/ecg_papers/
+*.jpg
+*.jpeg
+*.heic
+*.HEIC
+*.npz
+
+# Third-party code cloned locally
+src/sota_baselines/descod_ecg/_vendor/
