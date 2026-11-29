@@ -4,6 +4,7 @@ title: "CAG-UNet: electrode-level ECG artifact simulation and corruption-aware 1
 type: software
 version: "1.0.0"
 license: MIT
+repository-code: "https://github.com/sanjoydasjoy/cag-unet-ecg"
 authors:
   - family-names: Joy
     given-names: Sanjoy Das
