@@ -1,0 +1,92 @@
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+\tikzset{
+  L/.style={rounded corners=3pt, draw=#1!75!black, fill=#1!20, line width=0.7pt, minimum height=0.9cm, minimum width=1.5cm,
+            align=center, inner sep=3pt},
+  G/.style={rounded corners=3pt, draw=#1!75!black, fill=white, line width=0.7pt, minimum width=1.85cm, minimum height=1.1cm},
+}
+\newcommand{\gmotion}[2]{\draw[cVerm, line width=1pt] (#1-0.7,#2-0.1) -- (#1-0.2,#2-0.1) -- (#1-0.15,#2+0.3)
+   .. controls (#1+0.05,#2+0.03) and (#1+0.3,#2-0.05) .. (#1+0.7,#2-0.08);}
+\newcommand{\gemg}[2]{\draw[cPurple, line width=0.8pt] plot[domain=-0.7:0.7, samples=60] (\x+#1,{#2+0.22*sin(2300*\x)*cos(700*\x)*exp(-2*\x*\x)});}
+\newcommand{\gbase}[2]{\draw[cBlue, line width=1pt] plot[domain=-0.7:0.7, samples=40, smooth] (\x+#1,{#2+0.23*sin(250*\x)});}
+\newcommand{\gpower}[2]{\draw[cGreen, line width=0.7pt] plot[domain=-0.7:0.7, samples=120] (\x+#1,{#2+0.17*sin(2900*\x)});}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm]
+% ---------------- clean input -> electrode potentials
+\node[inner sep=0] (clean) at (0.9,0) {\includegraphics[width=2.0cm]{ecg_clean.png}};
+\node[font=\fT, anchor=south, align=center] at (clean.north) {clean 12-lead\\ECG $\mathbf{x}$};
+\node[L=cMute] (toel) at (3.75,0) {leads $\to$\\electrode\\potentials $\mathbf{e}$};
+\draw[flow] (clean) -- (toel);
+% ---------------- per-electrode engine
+\fill[rounded corners=10pt, fill=cOrange!6, draw=cOrange!45, line width=0.8pt] (5.25,-4.08) rectangle (15.55,3.05);
+\node[font=\fT, text=cOrange!55!black] at (10.4,2.75) {for every electrode $k$};
+\node[L=cOrange] (body) at (7.45,1.95) {shared body and\\muscle envelopes};
+\node[L=cOrange] (env) at (7.45,0.55) {motion / muscle\\intensities $m_k$, $u_k$};
+\node[L=cOrange] (imp) at (11.4,1.95) {contact\\impedance $z_k$};
+\node[L=cOrange] (rl) at (14.35,1.95) {right-leg drive\\fault $g_{RL}$};
+\draw[thinflow] (body) -- node[right] {coupling $c_k$} (env);
+\node[G=cVerm] (gm) at (6.4,-1.0) {}; \gmotion{6.4}{-1.0}
+\node[G=cPurple] (ge) at (8.55,-1.0) {}; \gemg{8.55}{-1.0}
+\node[G=cBlue] (gb) at (10.7,-1.0) {}; \gbase{10.7}{-1.0}
+\node[G=cGreen] (gp) at (12.85,-1.0) {}; \gpower{12.85}{-1.0}
+\foreach \g/\t in {gm/electrode motion, ge/muscle (EMG), gb/baseline wander, gp/50 Hz powerline}
+  \node[anchor=north] (\g t) at (\g.south) {\t};
+\draw[thinflow] (env.south) -- (gm.north);
+\draw[thinflow] (env.south) -- (ge.north);
+\draw[thinflow] (imp.west) -- (9.95,1.95) |- (env.east);
+\node[anchor=south, inner sep=1.5pt] at (9.47,0.57) {scales};
+\draw[thinflow] (imp.south) |- (12.35,0.45) -- (12.35,0 |- gp.north);
+\draw[thinflow] (rl.south) |- (13.35,0.45) -- (13.35,0 |- gp.north);
+\node[anchor=east] at (12.28,0.75) {mismatch};
+\node[anchor=west] at (13.45,0.75) {$\times(1{+}g_{RL})$};
+\node[op, minimum size=6.5mm] (mix) at (9.6,-2.85) {$\Sigma$};
+\foreach \g in {gm,ge,gb,gp} \draw[thinflow] (\g t.south) -- (mix);
+\node[anchor=north west, align=left] at (10.15,-2.92) {Dirichlet mix,\\scaled to the target SNR};
+\node[op, minimum size=6.5mm] (addk) at (14.75,-2.85) {$\boldsymbol{+}$};
+\draw[flow] (mix) -- node[above, pos=0.62] {$\mathbf{a}$} (addk);
+\node[L=cVerm] (rev) at (3.75,-2.0) {cable\\reversal $\pi$};
+\draw[flow] (toel.south) -- (rev.north);
+\draw[flow] (rev.south) |- (4.9,-3.85) -| node[pos=0.12, above] {$\mathbf{e}_{\pi}$} (addk.south);
+% ---------------- second row: lead-off, change of potentials, projection, outputs
+\node[L=cVerm] (lo) at (2.15,-7.55) {lead-off\\(detach)};
+\draw[flow, rounded corners=6pt] (addk.east) -- (16.0,-2.85) -- (16.0,-4.35) -| (lo.north);
+\node[op, minimum size=6.5mm] (diff) at (4.5,-7.55) {$-$};
+\draw[flow] (lo) -- node[above] {$\mathbf{e}'$} (diff);
+\node (ein) at (4.5,-8.8) {$\mathbf{e}$};
+\draw[flow] (ein) -- (diff);
+% exact lead matrix L, drawn natively
+\def\ch{0.34}
+% column c: left edge \xl and width \cw (the limb-electrode columns carry the wider fractions)
+\foreach \r/\ld/\vals in {0/I/{m,p,0,0,0,0,0,0,0}, 1/II/{m,0,p,0,0,0,0,0,0}, 2/III/{0,m,p,0,0,0,0,0,0},
+  3/aVR/{p,h,h,0,0,0,0,0,0}, 4/aVL/{h,p,h,0,0,0,0,0,0}, 5/aVF/{h,h,p,0,0,0,0,0,0},
+  6/V1/{t,t,t,p,0,0,0,0,0}, 7/V2/{t,t,t,0,p,0,0,0,0}, 8/V3/{t,t,t,0,0,p,0,0,0}, 9/V4/{t,t,t,0,0,0,p,0,0},
+  10/V5/{t,t,t,0,0,0,0,p,0}, 11/V6/{t,t,t,0,0,0,0,0,p}} {
+  \node[anchor=east, inner sep=2pt] at (6.45,{-5.72-\r*\ch}) {\ld};
+  \foreach \v [count=\c from 0] in \vals {
+    \ifnum\c<3 \pgfmathsetmacro\xl{6.45+\c*0.78}\def\cw{0.78}\else \pgfmathsetmacro\xl{8.79+(\c-3)*0.51}\def\cw{0.51}\fi
+    \def\fillc{cMute!8}\def\txt{}\def\tc{cInk}
+    \def\tmp{p}\ifx\v\tmp \def\fillc{cVerm!75!black}\def\txt{$+$1}\def\tc{white}\fi
+    \def\tmp{m}\ifx\v\tmp \def\fillc{cBlue!70!black}\def\txt{$-$1}\def\tc{white}\fi
+    \def\tmp{h}\ifx\v\tmp \def\fillc{cSky!55}\def\txt{$-$1/2}\fi
+    \def\tmp{t}\ifx\v\tmp \def\fillc{cSky!28}\def\txt{$-$1/3}\fi
+    \fill[\fillc] (\xl,{-5.72-\r*\ch+0.5*\ch}) rectangle ++(\cw,-\ch);
+    \draw[white, line width=0.5pt] (\xl,{-5.72-\r*\ch+0.5*\ch}) rectangle ++(\cw,-\ch);
+    \node[text=\tc, inner sep=0] at ({\xl+0.5*\cw},{-5.72-\r*\ch}) {\txt};
+  }
+}
+\draw[cInk!50, line width=0.4pt] (6.45,-5.55) rectangle (11.85,-9.63);
+\foreach \e/\x in {RA/6.84,LA/7.62,LL/8.40,V1/9.045,V2/9.555,V3/10.065,V4/10.575,V5/11.085,V6/11.595}
+  \node[rotate=90, anchor=east, inner sep=2pt] at (\x,-9.63) {\e};
+\node[font=\fT, anchor=south, align=center] at (9.15,-5.5) {exact lead matrix $\mathbf{L}$\\(Wilson terminal)};
+\draw[flow] (diff) -- node[above] {$\Delta\mathbf{e}$} (5.75,-7.55);
+\node[op, minimum size=6.5mm] (sum) at (12.75,-7.55) {$\boldsymbol{+}$};
+\draw[flow] (11.85,-7.55) -- (sum);
+\draw[flow, rounded corners=6pt] (clean.south) -- (0.9,-10.75) -| node[pos=0.25, above] {clean record $\mathbf{x}$ added back} (sum.south);
+\node[inner sep=0] (noisy) at (15.0,-6.45) {\includegraphics[width=2.2cm]{ecg_noisy.png}};
+\node[font=\fT, text=cVerm, anchor=south, align=center] at (noisy.north) {noisy ECG $\tilde{\mathbf{x}}$};
+\draw[flow] (sum.north east) -- (noisy.west);
+\node[inner sep=0] (sev) at (15.0,-8.85) {\includegraphics[width=3.4cm]{severity.pdf}};
+\node[font=\fT, anchor=north, align=center] at (sev.south) {severity ground truth\\per lead (shown)\\and per electrode};
+\draw[flow] (11.85,-8.35) .. controls (12.4,-9.3) and (12.9,-9.0) .. (sev.west);
+\end{tikzpicture}
+\end{document}

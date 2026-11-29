@@ -1,6 +1,6 @@
 """Digitize flattened sheets to 12-lead signals. Saves one .npz per sheet (signals only, nothing identifying) and one report row.
 
-  python scripts/digitize_sheets.py --dir "../../ECG CROPPED" --out data/signals --report data/digitize_report.csv [--limit 5] [--files a b]
+  python scripts/digitize_sheets.py --dir private/sheets --out data/signals --report data/digitize_report.csv [--limit 5] [--files a b]
 """
 
 from __future__ import annotations

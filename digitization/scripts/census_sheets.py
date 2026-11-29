@@ -1,6 +1,6 @@
 """Census of the flattened sheets: scale, pulses and layout per sheet, no OCR by default. No text from the sheet is stored.
 
-  python scripts/census_sheets.py --dir "../../ECG CROPPED" --out data/census.csv [--ocr]
+  python scripts/census_sheets.py --dir private/sheets --out data/census.csv [--ocr]
 """
 
 from __future__ import annotations

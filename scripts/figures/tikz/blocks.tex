@@ -1,0 +1,110 @@
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+\tikzset{
+  L/.style={rounded corners=2.5pt, draw=#1!75!black, fill=#1!22, line width=0.7pt, minimum height=0.75cm, minimum width=1.1cm,
+            align=center, inner sep=2pt},
+  O/.style={circle, draw=cInk!80, fill=white, minimum size=5.5mm, inner sep=0pt},
+  P/.style={rounded corners=8pt, fill=cMute!6, draw=cMute!35},
+  H/.style={font=\fT, anchor=west},
+}
+\newcommand{\taps}[3]{\foreach \k in {0,...,8} \fill[cOrange!80!black] (#1+\k*#3,#2) circle (1pt);}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm]
+% =========== (a) corruption estimator (top left)
+\fill[P] (-0.3,-3.0) rectangle (11.3,2.1);
+\node[H] at (-0.15,1.75) {(a) Corruption estimator};
+\node (xa) at (0.15,0) {$\boldsymbol{\bar{\mathbf{x}}}$};
+\foreach \i/\x/\d/\s in {1/1.4/1/0.045, 2/3.0/16/0.085, 3/4.6/64/0.135} {
+  \foreach \sh in {3,2,1} \node[L=cOrange, opacity=0.35] at (\x+\sh*0.07,\sh*0.07) {};
+  \node[L=cOrange] (c\i) at (\x,0) {conv k9\\dil.\,\d};
+  \taps{\x-4*\s}{0.78}{\s}
+}
+\draw[flow] (xa) -- (c1); \draw[flow] (c1) -- (c2); \draw[flow] (c2) -- (c3);
+\node[pill=cOrange] at (3.0,-0.95) {$\times5$ passes, dropout on};
+\node[L=cOrange, minimum width=0.8cm] (h1) at (6.15,1.0) {$1{\times}1$};
+\node[L=cOrange, minimum width=0.8cm] (h2) at (6.15,0) {$1{\times}1$};
+\node[L=cOrange, minimum width=0.8cm] (h3) at (6.15,-1.0) {$1{\times}1$};
+\foreach \h in {h1,h2,h3} \draw[thinflow] (c3.east) -- (\h.west);
+\node[L=cMute, minimum width=1.25cm] (var) at (8.2,1.0) {$\mathrm{Var}_k$};
+\node[L=cMute, minimum width=1.25cm] (m2) at (8.2,0) {$\sigma(\mathrm{mean}_k)$};
+\node[L=cMute, minimum width=1.25cm] (m3) at (8.2,-1.0) {$\sigma(\mathrm{mean}_k)$};
+\draw[thinflow] (h1) -- node[above, inner sep=1pt] {$\mathbf{y}^{(k)}$} (var);
+\draw[thinflow] (h2) -- node[above, inner sep=1pt] {$\boldsymbol\lambda^{(k)}$} (m2);
+\draw[thinflow] (h3) -- node[above, inner sep=1pt] {$\boldsymbol\lambda^{el,(k)}$} (m3);
+\node[anchor=west, align=left] (U) at (9.2,1.0) {$\mathbf{U}$\\uncertainty};
+\node[anchor=west, align=left] (R) at (9.2,0) {$\hat{\mathbf{r}}$\\12 leads};
+\node[anchor=west, align=left] (Re) at (9.2,-1.0) {$\hat{\mathbf{r}}^{el}$\\10 electrodes};
+\draw[thinflow] (var) -- (U); \draw[thinflow] (m2) -- (R); \draw[thinflow] (m3) -- (Re);
+\node[inner sep=0] at (5.0,-2.2) {\includegraphics[width=2.6cm,height=1.15cm]{cmap_plain.png}};
+\node[anchor=east] at (3.55,-2.2) {$\hat{\mathbf{r}}$ over 10 s};
+% =========== (b) gated input conditioning (top right)
+\begin{scope}[shift={(12.0,0)}]
+\fill[P] (-0.3,-3.0) rectangle (8.2,2.1);
+\node[H] at (-0.15,1.75) {(b) Gated input conditioning};
+\node (cb) at (0.1,0.1) {$\mathbf{c}$};
+\node[L=cPurple] (wp) at (1.3,0.1) {$1{\times}1$\\$\mathbf{W}_p$};
+\node[L=cPurple, minimum width=0.9cm] (th) at (2.75,0.1) {tanh};
+\node[L=cPurple, minimum width=0.8cm] (ln) at (4.0,0.1) {LN};
+\node[O] (mul) at (5.25,0.1) {$\odot$};
+\node[O] (add) at (6.35,0.1) {$\boldsymbol{+}$};
+\node (xb) at (6.35,1.25) {$\boldsymbol{\bar{\mathbf{x}}}$};
+\node (xo) at (7.6,0.1) {$\boldsymbol{\bar{\mathbf{x}}}'$};
+\draw[flow] (cb) -- (wp); \draw[flow] (wp) -- (th); \draw[flow] (th) -- (ln); \draw[flow] (ln) -- (mul);
+\draw[flow] (mul) -- (add); \draw[flow] (xb) -- (add); \draw[flow] (add) -- (xo);
+\node[L=cPurple] (mean) at (1.3,-1.75) {mean over\\time};
+\node[L=cPurple, minimum width=0.9cm] (wg) at (2.75,-1.75) {$\mathbf{W}_g$};
+\node[L=cPurple, minimum width=0.8cm] (sg) at (4.0,-1.75) {$\sigma$};
+\draw[flow] (cb) |- (mean); \draw[flow] (mean) -- (wg); \draw[flow] (wg) -- (sg);
+\draw[flow] (sg) -| node[pos=0.78, right] {gate $\mathbf{g}$} (mul);
+\end{scope}
+% =========== (c) FiLM (bottom left)
+\begin{scope}[shift={(0,-5.85)}]
+\fill[P] (-0.3,-2.5) rectangle (11.3,2.5);
+\node[H] at (-0.15,2.15) {(c) FiLM at the bottleneck};
+\node (cc) at (0.1,0.8) {$\mathbf{c}$};
+\node[L=cPurple] (pool) at (1.35,0.8) {avg pool\\$\downarrow$8};
+\node[L=cPurple] (k1) at (2.95,0.8) {conv k3\\24$\to$64};
+\node[L=cPurple, minimum width=0.9cm] (ge) at (4.45,0.8) {GELU};
+\node[L=cPurple] (k2) at (5.95,0.8) {conv k3\\64$\to$256};
+\node (gam) at (7.55,1.35) {$\Delta\boldsymbol\gamma$};
+\node (bet) at (7.55,0.25) {$\boldsymbol\beta$};
+\draw[flow] (cc) -- (pool); \draw[flow] (pool) -- (k1); \draw[flow] (k1) -- (ge); \draw[flow] (ge) -- (k2);
+\draw[flow] (k2.east) -- (gam.west); \draw[flow] (k2.east) -- (bet.west);
+\tensor{hb}{7.25}{-0.65}{0.5}{0.9}{0.4}{cPurple}
+\node at ($(hb-s)+(0,-0.25)$) {$\mathbf{h}$};
+\node[O] (fm) at (9.0,-1.1) {$\odot$};
+\node[O] (fa) at (10.0,-1.1) {$\boldsymbol{+}$};
+\node (ho) at (10.85,-1.1) {$\mathbf{h}'$};
+\draw[flow] (hb-e) -- (fm); \draw[flow] (fm) -- (fa); \draw[flow] (fa) -- (ho);
+\draw[flow] (gam.east) -| (fm.north);
+\draw[flow] (bet.east) -| (fa.north);
+\node[anchor=south east, inner sep=1.5pt] at (8.95,-0.36) {$\boldsymbol{1+\Delta\gamma}$};
+\node[anchor=west] at (-0.15,-2.05) {last layer zero-initialized: FiLM starts as the identity};
+\end{scope}
+% =========== (d) reconstruction head (bottom right)
+\begin{scope}[shift={(12.0,-5.85)}]
+\fill[P] (-0.3,-2.5) rectangle (8.2,2.5);
+\node[H] at (-0.15,2.15) {(d) Reconstruction head};
+\node (z) at (0.1,0) {$\mathbf{z}$};
+\node[L=cGreen, minimum width=0.8cm] (wc) at (1.2,0.95) {$\mathbf{W}_c$};
+\node[L=cGreen, minimum width=0.8cm] (wm) at (1.2,0) {$\mathbf{W}_m$};
+\node[L=cGreen, minimum width=0.8cm] (ww) at (1.2,-0.95) {$\mathbf{W}_w$};
+\foreach \n in {wc,wm,ww} \draw[flow] (z) -- (\n.west);
+\node[O] (ca) at (2.5,0.95) {$\boldsymbol{+}$};
+\node (xd) at (2.5,1.75) {$\boldsymbol{\bar{\mathbf{x}}}$};
+\draw[flow] (wc) -- (ca); \draw[flow] (xd) -- (ca);
+\node (corr) at (3.85,0.95) {corrected};
+\node (comp) at (3.85,0) {completed};
+\draw[flow] (ca) -- (corr); \draw[flow] (wm) -- (comp);
+\node[O] (wa) at (2.5,-0.95) {$\boldsymbol{+}$};
+\node[text=cPurple!45!black] (pr) at (2.5,-1.95) {$\boldsymbol{\tau\odot\textbf{logit}\,\hat{\mathbf{r}}}$};
+\node[L=cGreen, minimum width=0.8cm] (sw) at (3.85,-0.95) {$\sigma$};
+\draw[flow] (ww) -- (wa); \draw[condflow] (pr) -- (wa); \draw[flow] (wa) -- (sw);
+\node[L=cGreen, minimum width=2.1cm, minimum height=1.1cm] (bl) at (5.95,0) {$(1-w)\,$corrected\\$+\;w\,$completed};
+\draw[flow] (corr.east) -- (bl.150); \draw[flow] (comp) -- (bl);
+\draw[flow] (sw) -| node[pos=0.25, below] {$w$} (bl.south);
+\node (xh) at (7.75,0) {$\hat{\mathbf{y}}$};
+\draw[flow] (bl) -- (xh);
+\end{scope}
+\end{tikzpicture}
+\end{document}

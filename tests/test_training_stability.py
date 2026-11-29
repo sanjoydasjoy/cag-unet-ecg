@@ -14,9 +14,9 @@ _SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
-from thesis_pipeline.training.loops import LoopConfig, parameters_finite, train_one_epoch
-from thesis_pipeline.training.trainer import WarmupCosine
+from cagunet.pipeline.runtime_graph import ArtifactAwareReconstructionHead
+from cagunet.training.loops import LoopConfig, parameters_finite, train_one_epoch
+from cagunet.training.trainer import WarmupCosine
 
 
 class ReliabilityPriorHalfPrecisionTest(unittest.TestCase):

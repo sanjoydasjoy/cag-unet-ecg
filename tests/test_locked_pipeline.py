@@ -17,14 +17,14 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.config import load_config
-from thesis_pipeline.corruption.sampler import NOISE_SPLIT_FRACTIONS, NSTDBNoiseSampler, segment_bounds
-from thesis_pipeline.evaluation.lead_consistency import lead_consistency_residuals
-from thesis_pipeline.experiment.baff_batching import record_seed
-from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
-from thesis_pipeline.pipeline.runtime_settings import LossWeights, RuntimeSettings
-from thesis_pipeline.preprocess.device_filter import DeviceFilterConfig, apply_device_filter
-from thesis_pipeline.preprocess.robust_normalize import (
+from cagunet.config import load_config
+from cagunet.corruption.sampler import NOISE_SPLIT_FRACTIONS, NSTDBNoiseSampler, segment_bounds
+from cagunet.evaluation.lead_consistency import lead_consistency_residuals
+from cagunet.data.batching import record_seed
+from cagunet.pipeline.runtime_graph import ArtifactAwareReconstructionHead
+from cagunet.pipeline.runtime_settings import LossWeights, RuntimeSettings
+from cagunet.preprocess.device_filter import DeviceFilterConfig, apply_device_filter
+from cagunet.preprocess.robust_normalize import (
     apply_stage3_reference_free,
     compute_robust_stats,
 )
@@ -138,9 +138,9 @@ class TestDeviceFilter(unittest.TestCase):
 @unittest.skipUnless(_HAS_SPLITS and _HAS_PTBXL, "frozen manifests / PTB-XL not available")
 class TestFrozenSplits(unittest.TestCase):
     def test_manifests_verify_and_respect_rules(self) -> None:
-        from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
-        from thesis_pipeline.data.ptbxl_noise_annotations import build_noise_label_table
-        from thesis_pipeline.data.splits import SPLIT_NAMES, load_split_manifest
+        from cagunet.data.ptbxl import load_ptbxl_metadata
+        from cagunet.data.ptbxl_noise_annotations import build_noise_label_table
+        from cagunet.data.splits import SPLIT_NAMES, load_split_manifest
 
         meta = load_ptbxl_metadata(_PATHS.ptbxl_database_csv)
         labels = build_noise_label_table(meta)
@@ -162,9 +162,9 @@ class TestFrozenSplits(unittest.TestCase):
                 self.assertFalse(primary[i] & primary[j])
 
     def test_realnoise_dev_is_tuning_only_and_disjoint_from_test(self) -> None:
-        from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
-        from thesis_pipeline.data.ptbxl_noise_annotations import build_noise_label_table
-        from thesis_pipeline.data.splits import load_split_manifest, noise_split_for
+        from cagunet.data.ptbxl import load_ptbxl_metadata
+        from cagunet.data.ptbxl_noise_annotations import build_noise_label_table
+        from cagunet.data.splits import load_split_manifest, noise_split_for
 
         labels = build_noise_label_table(load_ptbxl_metadata(_PATHS.ptbxl_database_csv))
         dev = load_split_manifest(_PATHS.splits_dir, "realnoise_dev")
@@ -178,14 +178,14 @@ class TestFrozenSplits(unittest.TestCase):
         self.assertEqual(noise_split_for("realnoise_test"), "test")
 
     def test_add_manifest_refuses_existing_name(self) -> None:
-        from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
-        from thesis_pipeline.data.splits import add_manifest
+        from cagunet.data.ptbxl import load_ptbxl_metadata
+        from cagunet.data.splits import add_manifest
 
         with self.assertRaises(FileExistsError):
             add_manifest(load_ptbxl_metadata(_PATHS.ptbxl_database_csv), _PATHS.splits_dir, "realnoise_dev")
 
     def test_tampered_manifest_is_rejected(self) -> None:
-        from thesis_pipeline.data.splits import load_split_manifest
+        from cagunet.data.splits import load_split_manifest
 
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -197,8 +197,8 @@ class TestFrozenSplits(unittest.TestCase):
                 load_split_manifest(tmp, "clean_val")
 
     def test_writer_refuses_to_overwrite(self) -> None:
-        from thesis_pipeline.data.ptbxl import load_ptbxl_metadata
-        from thesis_pipeline.data.splits import write_split_manifests
+        from cagunet.data.ptbxl import load_ptbxl_metadata
+        from cagunet.data.splits import write_split_manifests
 
         with self.assertRaises(FileExistsError):
             write_split_manifests(load_ptbxl_metadata(_PATHS.ptbxl_database_csv), _PATHS.splits_dir)
@@ -230,7 +230,7 @@ class TestRuntimeSettings(unittest.TestCase):
 @unittest.skipUnless(_HAS_NOISE, "NSTDB noise pools not available")
 class TestRuntimePaths(unittest.TestCase):
     def _graph(self):
-        from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch
+        from cagunet.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch
 
         return FailureAwarePhysioPipelineTorch(
             fs_hz=500.0, noise_pools_dir=_PATHS.noise_pools_dir, device=torch.device("cpu"), model_variant="m2"
@@ -276,9 +276,9 @@ class TestRuntimePaths(unittest.TestCase):
 @unittest.skipUnless(_HAS_NOISE, "NSTDB noise pools not available")
 class TestCheckpointSettingsRoundtrip(unittest.TestCase):
     def test_build_from_checkpoint_restores_weights_and_settings(self) -> None:
-        from thesis_pipeline.training.checkpointing import save_checkpoint
-        from thesis_pipeline.training.model_loading import build_trainer_from_checkpoint
-        from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+        from cagunet.training.checkpointing import save_checkpoint
+        from cagunet.training.model_loading import build_trainer_from_checkpoint
+        from cagunet.training.trainer import Stage2ToStage7Trainer
 
         settings = RuntimeSettings(mc_passes=3, loss_weights=LossWeights(pcc=0.5))
         trainer = Stage2ToStage7Trainer.build(
@@ -336,7 +336,7 @@ class TestLeadConsistency(unittest.TestCase):
 
     @unittest.skipUnless(_HAS_PTBXL, "PTB-XL not available")
     def test_ptbxl_records_are_consistent(self) -> None:
-        from thesis_pipeline.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead
+        from cagunet.data.ptbxl import load_ptbxl_metadata, read_clean_ecg_time_lead
 
         meta = load_ptbxl_metadata(_PATHS.ptbxl_database_csv)
         for rel in meta["filename_hr"].iloc[:5]:
@@ -348,19 +348,19 @@ class TestConfigPaths(unittest.TestCase):
     def test_ptbxl_root_env_override(self) -> None:
         import os
 
-        from thesis_pipeline.config import load_config as _load
+        from cagunet.config import load_config as _load
 
-        previous = os.environ.get("THESIS_PTBXL_ROOT")
+        previous = os.environ.get("PTBXL_ROOT")
         try:
-            os.environ["THESIS_PTBXL_ROOT"] = "/kaggle/input/ptbxl"
+            os.environ["PTBXL_ROOT"] = "/data/ptbxl"
             _, paths = _load()
-            self.assertEqual(paths.ptbxl_root, Path("/kaggle/input/ptbxl"))
-            self.assertEqual(paths.ptbxl_database_csv, Path("/kaggle/input/ptbxl") / "ptbxl_database.csv")
+            self.assertEqual(paths.ptbxl_root, Path("/data/ptbxl"))
+            self.assertEqual(paths.ptbxl_database_csv, Path("/data/ptbxl") / "ptbxl_database.csv")
         finally:
             if previous is None:
-                os.environ.pop("THESIS_PTBXL_ROOT", None)
+                os.environ.pop("PTBXL_ROOT", None)
             else:
-                os.environ["THESIS_PTBXL_ROOT"] = previous
+                os.environ["PTBXL_ROOT"] = previous
 
 
 if __name__ == "__main__":

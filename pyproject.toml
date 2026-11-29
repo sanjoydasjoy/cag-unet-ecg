@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cagunet"
+version = "1.0.0"
+description = "Electrode-level ECG artifact simulation and corruption-aware 12-lead reconstruction"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Sanjoy Das Joy" },
+    { name = "Arfatul Islam Asif" },
+    { name = "Unayes Ahmed Khan" },
+    { name = "Abdullah Al Noman" },
+    { name = "Mohammad Shahidur Rahman" },
+]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.1",
+    "PyYAML>=6.0",
+    "torch>=2.2",
+    "wfdb>=4.1",
+    "neurokit2>=0.2.7",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+digitization = [
+    "opencv-python-headless>=4.8",
+    "Pillow>=10.0",
+    "pillow-heif>=0.15",
+    "psutil>=5.9",
+    "rapidocr-onnxruntime>=1.2",
+]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "digitization/tests"]

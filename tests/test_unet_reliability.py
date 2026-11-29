@@ -14,8 +14,8 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from sota_baselines.unet12.model import UNet12, UNet12Reliability  # noqa: E402
-from thesis_pipeline.evaluation.denoisers import BASELINE_TRAINABLE, build_baseline_module, load_denoiser  # noqa: E402
+from cagunet.baselines.unet12.model import UNet12, UNet12Reliability  # noqa: E402
+from cagunet.evaluation.denoisers import BASELINE_TRAINABLE, build_baseline_module, load_denoiser  # noqa: E402
 
 
 class UNetReliabilityTest(unittest.TestCase):

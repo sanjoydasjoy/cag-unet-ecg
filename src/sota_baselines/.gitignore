@@ -1,8 +1,0 @@
-# Vendored official baseline repositories are NOT committed here.
-# Clone them per sota_baselines/README.md (pin the documented commit).
-*/_vendor/
-**/_vendor/
-# Trained baseline weights
-*.pt
-*.pth
-*.ckpt

@@ -1,6 +1,6 @@
 """QA of the sheet detector: tiny thumbnails of photos with the detected outline (green) and paper mask (blue tint); text stays unreadable.
 
-  python scripts/crop_qa_sheet.py --src "../../size need to be cropped" --out private/crop_qa [--start 0 --count 48] [--files a.HEIC b.HEIC]
+  python scripts/crop_qa_sheet.py --src private/raw/new --out private/crop_qa [--start 0 --count 48] [--files a.HEIC b.HEIC]
 """
 
 from __future__ import annotations

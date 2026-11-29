@@ -1,6 +1,6 @@
 """Build the frozen PTB-XL split manifests once.
 
-Usage (from ecg_thesis/):
+Usage:
     python scripts/data/build_split_manifests.py
 
 Writes data/splits/<split>.csv and data/splits/MANIFEST_INFO.json. Refuses to run
@@ -18,14 +18,14 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from thesis_pipeline.config import load_config  # noqa: E402
-from thesis_pipeline.data.ptbxl import load_ptbxl_metadata  # noqa: E402
-from thesis_pipeline.data.splits import add_manifest, write_split_manifests  # noqa: E402
+from cagunet.config import load_config  # noqa: E402
+from cagunet.data.ptbxl import load_ptbxl_metadata  # noqa: E402
+from cagunet.data.splits import add_manifest, write_split_manifests  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--overwrite", action="store_true", help="Regenerate frozen manifests (needs lock approval).")
+    ap.add_argument("--overwrite", action="store_true", help="Regenerate the frozen manifests (changes the published splits).")
     ap.add_argument("--add", type=str, default=None, help="Add one new manifest (e.g. realnoise_dev) to the frozen set.")
     args = ap.parse_args()
 

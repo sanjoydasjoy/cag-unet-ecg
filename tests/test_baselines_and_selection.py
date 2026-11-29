@@ -15,15 +15,15 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from sota_baselines._vendor_adapter import BaselineNotConfiguredError
-from sota_baselines.factory import BASELINE_MODEL_TYPES, build_baseline
-from sota_baselines.unet12.model import DEFAULT_WIDTHS, UNet12
-from thesis_pipeline.experiment.baff_batching import record_seed
-from thesis_pipeline.training.data_loading import TRAIN_SPLIT, collate_raw, make_train_loader, train_batches
+from cagunet.baselines.segment_adapter import BaselineNotConfiguredError
+from cagunet.baselines.factory import BASELINE_MODEL_TYPES, build_baseline
+from cagunet.baselines.unet12.model import DEFAULT_WIDTHS, UNet12
+from cagunet.data.batching import record_seed
+from cagunet.training.data_loading import TRAIN_SPLIT, collate_raw, make_train_loader, train_batches
 
 
 def _load_selection_module():
-    path = _ROOT / "scripts" / "experiments" / "run_model_selection.py"
+    path = _ROOT / "scripts" / "evaluate" / "run_model_selection.py"
     spec = importlib.util.spec_from_file_location("run_model_selection", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

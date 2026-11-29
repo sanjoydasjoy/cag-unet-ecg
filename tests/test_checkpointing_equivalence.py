@@ -12,10 +12,10 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
-from thesis_pipeline.encoder.adaptive_conditioning import FailureAwareEncoderTorch
-from thesis_pipeline.training.checkpointing import load_checkpoint, save_checkpoint
-from models.stage4_uncertainty import Stage4MCUncertaintyEstimator
+from cagunet.pipeline.runtime_graph import ArtifactAwareReconstructionHead
+from cagunet.encoder.adaptive_conditioning import FailureAwareEncoderTorch
+from cagunet.training.checkpointing import load_checkpoint, save_checkpoint
+from cagunet.uncertainty.mc_dropout import Stage4MCUncertaintyEstimator
 
 
 class TestCheckpointingEquivalence(unittest.TestCase):

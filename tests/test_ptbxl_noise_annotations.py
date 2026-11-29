@@ -10,7 +10,7 @@ _SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.data.ptbxl_noise_annotations import (
+from cagunet.data.ptbxl_noise_annotations import (
     LEAD_NAMES,
     build_noise_label_table,
     parse_noise_annotation,

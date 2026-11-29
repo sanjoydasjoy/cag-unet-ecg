@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 _ROOT = Path(__file__).resolve().parents[1]
-_SCRIPT = _ROOT / "scripts" / "experiments" / "analyze_cross_arm.py"
+_SCRIPT = _ROOT / "scripts" / "analysis" / "analyze_cross_arm.py"
 
 
 def _fake_rows(n: int = 120) -> pd.DataFrame:

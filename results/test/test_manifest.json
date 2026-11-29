@@ -1,0 +1,29 @@
+{
+  "plan_sha256": "421cf498b2cea58de85366d364319c2cf47121e8d63c4aee9158f3edf1cf3549",
+  "checkpoints": {
+    "cbam_dae_baseline_conv_s0": "104db57e663429b33f149a2cc2b01b16bbb11435c85e6c9ded8c443db5f70d1d",
+    "cbam_dae_dipole_conv_s0": "ec7dc1e60e16270cd3cb8c8a31262e171e3d4a6ce3c777411c0c2ad3b38c891d",
+    "cbam_dae_electrode_conv_s0": "fa6471dc67653012c6827b0df61755afd12ba335d65b7ffde073737875120a7e",
+    "cbam_dae_mixed_conv_s0": "530631b52c558c572173086dee300da533dab3f08821ec8a0d36e844a87220bb",
+    "m0_baseline_u1_w128_conv_s0": "010a448676559699452f2c722376c20d24700861902319d594a5b8f50aaf82f0",
+    "m0_electrode_u1_w128_conv_s0": "a14ce9837a0d049b0bf67e9d8ef1cf4358c7b9de0f9608d388e136f8ca2441c8",
+    "m0_electrode_u1_w128_conv_s1": "aafbe8308818e1e6070d27f817cfdce23f481b84f7d0ad6fcc892bdf2eba8010",
+    "m0_electrode_u1_w128_conv_s2": "02b353a01b95efb377af6ff545a710bef736b4f8ec409b336fe4c2d676232797",
+    "m0_mixed_u1_w128_conv_s0": "1d5f04f5c409e5e6cc7240d96f15f864f6999640ed3e59f83e3ea701f5ecc45b",
+    "m0_rel_electrode_u1_w128_conv_s0": "7bf5ba5df1675a0ae3d9e1e67350394b720c041ffb2825a734b4d77fca428d99",
+    "m1_rel_electrode_u1_w128_conv_s0": "2b4850d63446227e0ad455f7d66f713920d61f70443d485563270a07b9b536cb",
+    "m2_rel_baseline_u1_w128_conv_s0": "21efeecce932d2d4ecf64855429a66c4de6449d6e6b80b860625c4fbfff32208",
+    "m2_rel_electrode_u1_w128_conv_s0": "d47a02e1a21fb5981efc8d9576e2f8917c50358893304e5f29454ee5e3a7c1a6",
+    "m2_rel_electrode_u1_w128_conv_s1": "856929652a59bb628f2e77bb01bb4e00cd77069800a95160200b5cf479b5c188",
+    "m2_rel_electrode_u1_w128_conv_s2": "4e024743adc7f342054006718189794ac936f00c0b1913da2d066bcef2f87727",
+    "m2_rel_mixed_u1_w128_conv_s0": "dd40c115ce2f28d929cdceaebcfe861746336b57376a08390034a30d5beea06d",
+    "unet12_baseline_conv_s0": "fe2226af4b8d596ec499bd3f3f37786eba833e5675c7c78cd56192a2a1846d1a",
+    "unet12_baseline_conv_s1": "1a4b531d78a098bce90c8d80424dafbfdf9de11794b4b8e251e45e07dca5cc47",
+    "unet12_baseline_conv_s2": "e2d863f0c845916e06e31f1b4c9a91d2ff15b1c0d6165015baf2f04f4d16b0a0",
+    "unet12_dipole_conv_s0": "545bfc2750350a2d550046fad3ae539e8c45f2c09caaaff4b1872c1da891e1bc",
+    "unet12_electrode_conv_s0": "7fbf10e1708c4f957f03029a9063ce4d8b2943717a05929f75c24d65a15d4e8e",
+    "unet12_electrode_conv_s1": "06f7d5ddc82e18496beac10a0382fa5a3138b1f8e130fff876eed6d3f28a4f4f",
+    "unet12_electrode_conv_s2": "e91a3016ceb1ddc1ecbfbfdbdd55b7157ac621627f6d705c3cf3d91c784ea859",
+    "unet12_mixed_conv_s0": "d0236910e257e2f66d9b7e4f8d67f85f22ed7651f9a72383d49d118c1c5674ff"
+  }
+}

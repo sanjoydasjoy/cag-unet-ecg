@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import re
 import sys
 import time
@@ -21,6 +22,7 @@ import psutil
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
+SHEETS = Path(os.environ.get("BDECG_SHEETS_DIR", ROOT / "private" / "sheets"))  # cropped sheet images (not distributed)
 sys.path.insert(0, str(ROOT / "src"))
 
 from ecgdig.header import STATEMENT_WORDS  # noqa: E402
@@ -49,10 +51,10 @@ def main() -> None:
             continue
         while psutil.virtual_memory().available < 1200 * 10**6:
             time.sleep(15)
-        src = ROOT.parents[1] / "ECG CROPPED" / r["cropped_file"] if "cropped_file" in r else None
+        src = SHEETS / r["cropped_file"] if "cropped_file" in r else None
         if src is None or not src.exists():
             stem = Path(r["original_file"]).stem
-            cands = [ROOT.parents[1] / "ECG CROPPED" / f"old_{stem}.jpg", ROOT.parents[1] / "ECG CROPPED" / f"{stem}.jpg"]
+            cands = [SHEETS / f"old_{stem}.jpg", SHEETS / f"{stem}.jpg"]
             src = cands[0] if (r["batch"] == "old" and cands[0].exists()) else cands[1]
         rgb = np.asarray(Image.open(src).convert("RGB"))
         h, w = rgb.shape[:2]

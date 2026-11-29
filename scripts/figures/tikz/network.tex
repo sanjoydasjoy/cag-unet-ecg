@@ -1,0 +1,69 @@
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+\begin{document}
+\begin{tikzpicture}[x=0.95cm,y=0.95cm]
+\node[inner sep=0] (inimg) at (-1.45,0) {\includegraphics[width=1.5cm]{ecg_noisy.png}};
+\node[font=\fT, text=cVerm, anchor=south, align=center] at (inimg.north) {noisy ECG\\(scaled) $\bar{\mathbf{x}}$};
+\tensor{in}{-0.25}{1.45}{0.16}{2.9}{0.45}{cMute}
+\tensor{e1}{1.05}{1.45}{0.22}{2.9}{0.45}{cBlue}
+\tensor{e2}{2.15}{0.05}{0.33}{2.1}{0.45}{cBlue}
+\tensor{e3}{3.4}{-1.15}{0.5}{1.5}{0.45}{cBlue}
+\tensor{bn}{4.85}{-2.1}{0.72}{1.0}{0.45}{cPurple}
+\tensor{d3}{6.55}{-1.15}{0.5}{1.5}{0.45}{cSky}
+\tensor{d2}{7.85}{0.05}{0.33}{2.1}{0.45}{cSky}
+\tensor{d1}{8.95}{1.45}{0.22}{2.9}{0.45}{cSky}
+\tensor{z}{10.3}{1.45}{0.72}{2.9}{0.45}{cGreen}
+\draw[flow] (inimg.east) -- (in-w);
+\node[anchor=north, xshift=-3.5mm] at (in-s) {12@5000};
+\node[anchor=north, xshift=2.5mm] at (e1-s) {16@5000};
+\foreach \n/\t in {e2/32@2500, e3/64@1250, d3/64@1250, d2/32@2500, d1/16@5000, z/128@5000}
+  \node[anchor=north] at (\n-s) {\t};
+\node at (5.35,-1.45) {128@625};
+\node[op, minimum size=4.2mm] (plus) at (0.55,0) {$\boldsymbol{+}$};
+\draw[flow] (in-e) -- (plus); \draw[flow] (plus) -- (e1-w);
+\draw[flow] (e1-e) -- (e2-w); \draw[flow] (e2-e) -- (e3-w); \draw[flow] (e3-e) -- (bn-w);
+\draw[flow] (bn-e) -- (d3-w); \draw[flow] (d3-e) -- (d2-w); \draw[flow] (d2-e) -- (d1-w); \draw[flow] (d1-e) -- (z-w);
+\draw[skip] (e1-n) .. controls +(0,1.1) and +(0,1.1) .. (d1-n);
+\draw[skip] (e2-n) .. controls +(0,1.15) and +(0,1.15) .. (d2-n);
+\draw[skip] (e3-n) .. controls +(0,1.0) and +(0,1.0) .. (d3-n);
+\node[stage=cGreen, anchor=west] (hd) at (11.75,0) {\textbf{blend}\\[1pt]$(1-w)\,$corrected\\$+\;w\,$completed};
+\draw[flow] (z-e) -- (z-e -| hd.west);
+\node[inner sep=0, anchor=west] (outimg) at ($(hd.east)+(0.35,0)$) {\includegraphics[width=1.75cm]{ecg_output.png}};
+\draw[flow] (hd.east) -- (outimg.west);
+\node[font=\fT, text=cBlue, anchor=south, align=center] at (outimg.north) {output $\hat{\mathbf{x}}$\\(rescaled)};
+% residual path of the input into the corrected lead
+\draw[flow, draw=cMute, rounded corners=5pt] (in-n) -- (in-n |- 0,3.05) -| node[pos=0.22, above] {input $\bar{\mathbf{x}}$ (residual path of the corrected lead)} (hd.north);
+% ---------------- corruption estimator
+\tensor{s1}{0.45}{-5.35}{0.36}{1.1}{0.36}{cOrange}
+\tensor{s2}{1.4}{-5.35}{0.36}{1.1}{0.36}{cOrange}
+\tensor{s3}{2.35}{-5.35}{0.36}{1.1}{0.36}{cOrange}
+\foreach \n/\d in {s1/1, s2/16, s3/64} \node[anchor=north] at (\n-s) {dil.\,\d};
+\draw[thinflow] (s1-e) -- (s2-w); \draw[thinflow] (s2-e) -- (s3-w);
+\node[pill=cOrange] at (1.6,-4.7) {$\times5$ MC dropout};
+\draw[flow] (in-s) ++(0,-0.5) |- (s1-w);
+\node[pill=cOrange, anchor=west] (U) at (3.55,-5.05) {$\mathbf{U}$};
+\node[pill=cOrange, anchor=west] (R) at (3.55,-5.95) {$\hat{\mathbf{r}}$};
+\node[pill=cMute, anchor=west] (Re) at (3.55,-7.4) {$\hat{\mathbf{r}}^{el}$};
+\foreach \n in {U,R,Re} \draw[thinflow] (s3-e) -- (\n.west);
+\node[anchor=west, text=cInk!75] at (Re.east) {auxiliary electrode output};
+\node[inner sep=0, anchor=west] (cmap) at (4.75,-5.95) {\includegraphics[width=2.3cm]{cmap_plain.png}};
+\draw[thinflow] (R.east) -- (cmap.west);
+\node[font=\fT, text=cOrange!65!black, anchor=north] at (cmap.south) {where the ECG is corrupted};
+% ---------------- conditioning
+\node[pill=cPurple] (cc) at (8.6,-4.2) {$\mathbf{c}=[\mathbf{U},\hat{\mathbf{r}}]$};
+\draw[condflow] (U.east) -| (cc.south);
+\draw[condflow] (cmap.east) -| (cc.south);
+\node[circle, draw=cPurple!80!black, fill=cPurple!25, minimum size=6.5mm, inner sep=0] (gate) at (0.55,-2.15) {$\sigma$};
+\node[text=cPurple!70!black, anchor=west] at (gate.east) {gate};
+\node[rounded corners=2.5pt, draw=cPurple!80!black, fill=cPurple!25, inner sep=3pt] (film) at (5.21,-3.6) {\bfseries FiLM $\Delta\gamma,\beta$};
+\draw[condflow] (cc.west) -| (film.south);
+\draw[condflow] (cc.west) -| (gate.south);
+\draw[condflow] (film.north) -- (film.north |- bn-s);
+\draw[condflow] (gate.north) -- (plus.south);
+\draw[condflow] (cc.east) -| node[pos=0.74, right, text=cPurple!70!black] {$\hat{\mathbf{r}}$ prior} (hd.south);
+\begin{scope}[shift={(13.0,-4.85)}]
+  \foreach \c/\t/\k in {cBlue/encoder/0, cSky/decoder/1, cPurple/conditioning/2, cOrange/corruption estimator/3, cGreen/head/4}
+    \node[pill=\c, anchor=west, minimum width=3.0cm] at (0,-0.47*\k) {\t};
+\end{scope}
+\end{tikzpicture}
+\end{document}

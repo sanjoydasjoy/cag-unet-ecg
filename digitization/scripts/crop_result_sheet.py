@@ -1,6 +1,6 @@
 """QA of finished crops: tiny thumbnails with the top quarter blurred, so nothing on the sheet is readable.
 
-  python scripts/crop_result_sheet.py --dir "../../ECG CROPPED" --out private/crop_qa [--start 0 --count 96] [--files a.jpg b.jpg] [--name x]
+  python scripts/crop_result_sheet.py --dir private/sheets --out private/crop_qa [--start 0 --count 96] [--files a.jpg b.jpg] [--name x]
 """
 
 from __future__ import annotations

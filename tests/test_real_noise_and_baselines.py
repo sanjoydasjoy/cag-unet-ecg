@@ -18,12 +18,12 @@ for _p in (str(_ROOT / "src"), str(_ROOT / "tests")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from sota_baselines.cbam_dae.model import CbamDaeFullRecord  # noqa: E402
+from cagunet.baselines.cbam_dae.model import CbamDaeFullRecord  # noqa: E402
 from test_electrode_simulator import FS, _synthetic_ecg  # noqa: E402
-from thesis_pipeline.config import load_config  # noqa: E402
-from thesis_pipeline.evaluation.denoisers import build_baseline_module  # noqa: E402
-from thesis_pipeline.evaluation.real_noise_metrics import record_metrics  # noqa: E402
-from thesis_pipeline.pipeline.stage2_ops import MIXED_ARMS, apply_stage2, mixed_arm_for_seed, stage2_config_for  # noqa: E402
+from cagunet.config import load_config  # noqa: E402
+from cagunet.evaluation.denoisers import build_baseline_module  # noqa: E402
+from cagunet.evaluation.real_noise_metrics import record_metrics  # noqa: E402
+from cagunet.pipeline.stage2_ops import MIXED_ARMS, apply_stage2, mixed_arm_for_seed, stage2_config_for  # noqa: E402
 
 _CFG, _PATHS = load_config()
 _HAS_NOISE = (_PATHS.noise_pools_dir / "nstdb" / "fs500").exists()
@@ -74,7 +74,7 @@ class RealNoiseAnalysisTest(unittest.TestCase):
             qt[: len(qt_dev)] = qt_dev
             dev = pd.DataFrame({"ecg_id": ids, "QRS_Dur_Global": 90.0, "QT_Int_Global": qt, "PR_Int_Global": 150.0})
             dev.to_csv(feat / "12sl_features.csv", index=False)
-            proc = subprocess.run([sys.executable, str(_ROOT / "scripts" / "experiments" / "analyze_real_noise.py"),
+            proc = subprocess.run([sys.executable, str(_ROOT / "scripts" / "analysis" / "analyze_real_noise.py"),
                                    str(Path(tmp) / "r.csv"), "--ptbxl-plus-dir", str(Path(tmp) / "plus"),
                                    "--out", str(Path(tmp) / "rep")], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])

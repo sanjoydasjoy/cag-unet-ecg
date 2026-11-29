@@ -7,7 +7,7 @@ from the signal. Writes
   data/metadata.csv                 id, batch, layout, age, sex, device measurements, statements, flags; groups as salted hashes only
   private/id_map.csv                id -> original file, batch, capture time (KEEP OFFLINE, never share)
 Fields are read by OCR and stay marked unverified until a human checked a sample. Run:
-  python scripts/anonymize_batch.py --crops "../../ECG CROPPED" --raw "../../ECG PICS=old" "../../size need to be cropped=new" [--limit 5]
+  python scripts/anonymize_batch.py --crops private/sheets --raw private/raw/old=old private/raw/new=new [--limit 5]
 """
 
 from __future__ import annotations

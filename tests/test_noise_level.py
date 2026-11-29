@@ -14,7 +14,7 @@ for _p in (str(_ROOT / "src"), str(_ROOT / "tests")):
         sys.path.insert(0, _p)
 
 from test_electrode_simulator import _synthetic_ecg
-from thesis_pipeline.evaluation.noise_level import N_FEATURES, SNR_CLIP_DB, NoiseLevelModel, noise_features
+from cagunet.evaluation.noise_level import N_FEATURES, SNR_CLIP_DB, NoiseLevelModel, noise_features
 
 
 class TestNoiseLevel(unittest.TestCase):

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from thesis_pipeline.config import load_config
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from cagunet.config import load_config  # noqa: E402
 
 
 def main() -> int:

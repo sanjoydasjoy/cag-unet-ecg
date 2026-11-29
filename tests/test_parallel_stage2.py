@@ -13,12 +13,12 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))
 
-from thesis_pipeline.config import load_config  # noqa: E402
-from thesis_pipeline.data.ecg_dataset import PTBXLECGDataset  # noqa: E402
-from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch  # noqa: E402
-from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings  # noqa: E402
-from thesis_pipeline.pipeline.stage2_ops import stage2_config_for  # noqa: E402
-from thesis_pipeline.training.data_loading import TRAIN_SPLIT, PreparedTrainDataset, make_train_loader, train_batches  # noqa: E402
+from cagunet.config import load_config  # noqa: E402
+from cagunet.data.ecg_dataset import PTBXLECGDataset  # noqa: E402
+from cagunet.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch  # noqa: E402
+from cagunet.pipeline.runtime_settings import RuntimeSettings  # noqa: E402
+from cagunet.pipeline.stage2_ops import stage2_config_for  # noqa: E402
+from cagunet.training.data_loading import TRAIN_SPLIT, PreparedTrainDataset, make_train_loader, train_batches  # noqa: E402
 
 _CFG, _PATHS = load_config()
 _READY = _PATHS.ptbxl_database_csv.exists() and (_PATHS.noise_pools_dir / "nstdb" / "fs500").exists()

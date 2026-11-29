@@ -1,17 +1,17 @@
-numpy
-scipy
-pandas
-PyYAML
-torch
-wfdb
-neurokit2
-scikit-learn
-matplotlib
-psutil
-# digitization
-opencv-python
-Pillow
-pillow-heif
-rapidocr-onnxruntime
+# Same dependencies as pyproject.toml, for environments that install from a requirements file.
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+PyYAML>=6.0
+torch>=2.2
+wfdb>=4.1
+neurokit2>=0.2.7
+matplotlib>=3.8
+# paper-ECG digitization
+opencv-python-headless>=4.8
+Pillow>=10.0
+pillow-heif>=0.15
+psutil>=5.9
+rapidocr-onnxruntime>=1.2
 # tests
-pytest
+pytest>=7

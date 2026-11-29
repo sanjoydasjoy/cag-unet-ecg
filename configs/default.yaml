@@ -3,7 +3,7 @@
 
 datasets:
   ptbxl:
-    root: "../ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.3"
+    root: "data/ptbxl"   # or set the PTBXL_ROOT environment variable
     database_csv: "ptbxl_database.csv"
     scp_csv: "scp_statements.csv"
     records_file: "RECORDS"
@@ -44,15 +44,9 @@ corruption:
     spatial:
       include_both_prob: 0.3
     # Severity shared by ALL arms : total additive SNR drawn from this table.
-    # The per-type snr ranges above only set the relative mix of BW/MA/EM. Legacy harsh-only table:
+    # The per-type snr ranges above only set the relative mix of BW/MA/EM. A harsher table, measured from the per-type ranges:
     # data/calibration/severity_additive_train.json
     total_snr_calibration: "data/calibration/severity_wide_train.json"
-
-  latent:
-    structural_length: 200
-    disable_emg: false
-    disable_bw: false
-    disable_dropout: false
 
   # Dipole-correlated arm (Sameni-style: NSTDB noise as a 3-axis dipole, inverse-Dower projection).
   # Additive-artifact SNR is drawn from the additive arm's measured distribution (matched severity).
@@ -62,9 +56,9 @@ corruption:
     # Baseline-dominant mix, tuned on realnoise_dev (real annotated noise is drift / static / bursts).
     component_alpha: { baseline: 4.0, motion: 1.0, emg: 0.3 }
 
-  # Electrode-physics arm (C1): per-electrode artifacts, WCT propagation, powerline from impedance
+  # Electrode-physics arm: per-electrode artifacts, WCT propagation, powerline from impedance
   # mismatch, lead-off and cable reversal; exact projection to 12 leads. Parametric ranges: see
-  # src/thesis_pipeline/corruption_electrode/ (not fitted to hardware).
+  # src/cagunet/corruption_electrode/ (not fitted to hardware).
   mixed:
     # Training-only arm: each record gets one pure arm, chosen uniformly from its seed.
     arms: [baseline, dipole, electrode]
@@ -82,9 +76,9 @@ corruption:
 
 model:
   reliability_head: false   # supervised lead/electrode reliability head; also --reliability-head
-  backbone: v1              # chosen on validation data. v2 = 4x downsampled variant
-  d_model: 128              # chosen on validation data (128 / 192 / 256 compared)
-  stage4_dilations: [1, 16, 64]   # Stage 4 scout receptive field 649 samples (1.3 s); thesis used [1, 1, 1] (50 ms)
+  backbone: v1              # v1 | v2 | u1; the models of the paper use u1 (--backbone u1)
+  d_model: 128              # output width; chosen on validation data (128 / 192 / 256 compared)
+  stage4_dilations: [1, 16, 64]   # Stage 4 scout receptive field 649 samples (1.3 s); [1, 1, 1] would give 50 ms
 
 uncertainty:
   mc_dropout:

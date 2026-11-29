@@ -16,17 +16,17 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from models.stage4_uncertainty import Stage4MCUncertaintyEstimator, receptive_field
-from thesis_pipeline.config import load_config
-from thesis_pipeline.encoder.adaptive_conditioning import FailureAwareEncoderTorch
-from thesis_pipeline.pipeline.runtime_graph import (
+from cagunet.uncertainty.mc_dropout import Stage4MCUncertaintyEstimator, receptive_field
+from cagunet.config import load_config
+from cagunet.encoder.adaptive_conditioning import FailureAwareEncoderTorch
+from cagunet.pipeline.runtime_graph import (
     ArtifactAwareReconstructionHead,
     FailureAwarePhysioPipelineTorch,
     build_reconstruction_head,
 )
-from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings
-from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs, Stage5Inputs
-from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+from cagunet.pipeline.runtime_settings import RuntimeSettings
+from cagunet.pipeline.tensor_contracts import Stage4Outputs, Stage5Inputs
+from cagunet.training.trainer import Stage2ToStage7Trainer
 
 _CFG, _PATHS = load_config()
 _HAS_NOISE = (_PATHS.noise_pools_dir / "nstdb" / "fs500").exists()
@@ -132,7 +132,7 @@ class TestEncoder(unittest.TestCase):
                 self.assertTrue(bool(torch.isfinite(z).all()))
 
     def test_u1_trunk_matches_the_unet_baseline(self) -> None:
-        from sota_baselines.unet12.model import UNet12
+        from cagunet.baselines.unet12.model import UNet12
 
         enc = FailureAwareEncoderTorch(d_model=128, model_variant="m0", backbone="u1")
         head = ArtifactAwareReconstructionHead(d_model=128)
@@ -177,7 +177,7 @@ class TestStage4ReceptiveField(unittest.TestCase):
         self.assertEqual(receptive_field(9, (1, 16, 64)), 649)
         self.assertEqual(self._support((1, 16, 64)), 649)
 
-    def test_thesis_receptive_field_was_50_ms(self) -> None:
+    def test_undilated_receptive_field_is_50_ms(self) -> None:
         self.assertEqual(self._support((1, 1, 1)), 25)
 
 
@@ -284,10 +284,10 @@ class TestImportOrder(unittest.TestCase):
 
     def test_each_package_imports_first(self) -> None:
         modules = [
-            "thesis_pipeline.encoder", "thesis_pipeline.pipeline", "thesis_pipeline.training.trainer",
-            "thesis_pipeline.data", "thesis_pipeline.corruption", "thesis_pipeline.corruption_electrode",
-            "thesis_pipeline.evaluation.realism", "thesis_pipeline.preprocess", "thesis_pipeline.uncertainty",
-            "models.stage4_uncertainty", "thesis_pipeline.experiment.baff_batching", "sota_baselines.factory",
+            "cagunet.encoder", "cagunet.pipeline", "cagunet.training.trainer",
+            "cagunet.data", "cagunet.corruption", "cagunet.corruption_electrode",
+            "cagunet.evaluation.realism", "cagunet.preprocess", "cagunet.uncertainty",
+            "cagunet.uncertainty.mc_dropout", "cagunet.data.batching", "cagunet.baselines.factory",
         ]
         for mod in modules:
             r = subprocess.run(

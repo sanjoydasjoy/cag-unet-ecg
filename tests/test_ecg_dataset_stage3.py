@@ -13,13 +13,13 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.data.ecg_dataset import PTBXLECGDataset, assert_raw_dataset_sample
-from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, ArtifactAwareReconstructionHead
-from thesis_pipeline.preprocess.robust_normalize import (
+from cagunet.data.ecg_dataset import PTBXLECGDataset, assert_raw_dataset_sample
+from cagunet.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, ArtifactAwareReconstructionHead
+from cagunet.preprocess.robust_normalize import (
     apply_stage3_reference_free,
     invert_robust_normalization,
 )
-from thesis_pipeline.pipeline.tensor_layout import N_LEADS, N_SAMPLES_500HZ
+from cagunet.pipeline.tensor_layout import N_LEADS, N_SAMPLES_500HZ
 
 
 class TestDatasetRawOnlyContract(unittest.TestCase):
@@ -37,7 +37,7 @@ class TestDatasetRawOnlyContract(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "Dataset leak detected"):
                     assert_raw_dataset_sample(sample)
 
-    @patch("thesis_pipeline.data.ecg_dataset.read_clean_ecg_time_lead")
+    @patch("cagunet.data.ecg_dataset.read_clean_ecg_time_lead")
     def test_dataset_getitem_raw_only(self, mock_read: MagicMock) -> None:
         mock_read.return_value = (
             np.zeros((N_SAMPLES_500HZ, N_LEADS), dtype=np.float32),
@@ -78,7 +78,7 @@ class TestRuntimeGraphStage2Stage3Outputs(unittest.TestCase):
         "config required for noise pool paths",
     )
     def test_runtime_produces_corrupted_and_normalized(self) -> None:
-        from thesis_pipeline.config import load_config
+        from cagunet.config import load_config
 
         cfg, paths = load_config()
         if not paths.noise_pools_dir.exists():

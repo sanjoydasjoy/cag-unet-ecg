@@ -1,0 +1,58 @@
+{
+  "all": {
+    "n": 126,
+    "classes": [
+      "CD",
+      "HYP",
+      "MI",
+      "NORM",
+      "STTC"
+    ],
+    "macro_auroc": 0.8364,
+    "ci": [
+      0.7934,
+      0.8805
+    ],
+    "per_class": {
+      "CD": 0.9301,
+      "HYP": 0.8378,
+      "MI": 0.7487,
+      "NORM": 0.8505,
+      "STTC": 0.8148
+    },
+    "positives": {
+      "CD": 22,
+      "HYP": 15,
+      "MI": 22,
+      "NORM": 56,
+      "STTC": 36
+    }
+  },
+  "usable": {
+    "n": 89,
+    "classes": [
+      "CD",
+      "MI",
+      "NORM",
+      "STTC"
+    ],
+    "macro_auroc": 0.8645,
+    "ci": [
+      0.8068,
+      0.9133
+    ],
+    "per_class": {
+      "CD": 0.9615,
+      "MI": 0.7783,
+      "NORM": 0.886,
+      "STTC": 0.8321
+    },
+    "positives": {
+      "CD": 16,
+      "MI": 13,
+      "NORM": 42,
+      "STTC": 24
+    }
+  },
+  "ptbxl_clean_val_ge_layout_reference": 0.9286
+}

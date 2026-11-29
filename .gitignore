@@ -1,47 +1,50 @@
 # Python
-.venv/
-venv/
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
 .pytest_cache/
 .mypy_cache/
-*.egg-info/
-dist/
 build/
-
-# Jupyter / IDE (optional but useful)
+dist/
+.venv/
+venv/
 .ipynb_checkpoints/
+
+# editors and operating systems
 .idea/
 .vscode/
 *.swp
-
-# Secrets
-.env
-.env.*
-
-# Large / external data
-data/raw/
-ptb-xl*/
-../ptb-xl*/
-
-# Generated run artifacts
-outputs/
-*.pt
-*.pth
-*.ckpt
-*.zip
-*.tar
-*.tar.gz
-
-# OS
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Logs (if any land outside outputs/)
+# secrets
+.env
+.env.*
+
+# datasets (download separately, see data/README.md)
+data/ptbxl/
+data/ptbxl_plus/
+data/nstdb_raw/
+data/raw/
+
+# generated files
+outputs/
 *.log
-# Paper-ECG digitization: patient photos and everything derived from them stay local
+scripts/figures/tikz/build/
+scripts/figures/tikz/assets/cmap_plain.png
+scripts/figures/tikz/assets/severity.pdf
+
+# weights (distributed as release assets, see checkpoints/README.md)
+checkpoints/*
+!checkpoints/README.md
+!checkpoints/SHA256SUMS.txt
+*.pt
+*.pth
+*.ckpt
+*.zip
+
+# paper-ECG cohort: photographs and everything derived from them stay local
 digitization/private/
 digitization/data/
 digitization/release/
@@ -51,7 +54,3 @@ digitization/ecg_papers/
 *.jpeg
 *.heic
 *.HEIC
-*.npz
-
-# Third-party code cloned locally
-src/sota_baselines/descod_ecg/_vendor/

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import re
 import sys
 import time
@@ -20,6 +21,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
+DATA_ROOT = Path(os.environ.get("BDECG_DATA_ROOT", ROOT / "private"))  # base of the relative image paths
 sys.path.insert(0, str(ROOT / "src"))
 
 from ecgdig.ocr import read_header  # noqa: E402
@@ -73,7 +75,7 @@ def main() -> None:
         if dest.exists() and not args.only:
             continue
         t0 = time.perf_counter()
-        rgb = np.asarray(Image.open(ROOT.parents[1] / r["open_this_file"]).convert("RGB"))
+        rgb = np.asarray(Image.open(DATA_ROOT / r["open_this_file"]).convert("RGB"))
         h, w = rgb.shape[:2]
         reading = read_header(rgb)
         box = crop_box(reading.lines, w, h, args.values_only)

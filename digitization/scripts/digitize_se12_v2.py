@@ -9,6 +9,7 @@ to those of the first version (data/digitize_report.csv), so the gain is measure
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
+SHEETS = Path(os.environ.get("BDECG_SHEETS_DIR", ROOT / "private" / "sheets"))  # cropped sheet images (not distributed)
 sys.path.insert(0, str(ROOT / "src"))
 
 from ecgdig.imageio import read_rgb  # noqa: E402
@@ -66,7 +68,7 @@ def main() -> None:
         if not mp.exists():
             continue
         t0 = time.perf_counter()
-        im = read_rgb(ROOT.parents[1] / "ECG CROPPED" / f"{stem}.jpg")
+        im = read_rgb(SHEETS / f"{stem}.jpg")
         lay = read_layout(im, ocr=False)
         if lay.layout != "12x1":
             lay.layout = "12x1"  # the four sheets the detector called 3x4+1 (visual review)

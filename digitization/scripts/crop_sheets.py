@@ -3,7 +3,7 @@
 Writes, for every photo, a metadata-free JPEG (no device, GPS or capture time) under the original file name, a report (crop_report.csv) and
 quality flags. The sheets still show patient details: this script does not anonymize; run anonymize_batch.py on its output before anything
 leaves this computer. Already finished photos are skipped, so an interrupted run can simply be started again. Run:
-  python scripts/crop_sheets.py --src "../../size need to be cropped" --out "../../ECG CROPPED" [--limit 5]
+  python scripts/crop_sheets.py --src private/raw/new --out private/sheets [--limit 5]
 """
 
 from __future__ import annotations

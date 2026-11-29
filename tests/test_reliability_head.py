@@ -17,11 +17,11 @@ for _p in (str(_SRC_DIR), str(_PROJECT_ROOT / "tests")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from models.stage4_uncertainty import Stage4MCUncertaintyEstimator
+from cagunet.uncertainty.mc_dropout import Stage4MCUncertaintyEstimator
 from test_electrode_simulator import _synthetic_ecg
-from thesis_pipeline.config import load_config
-from thesis_pipeline.corruption_electrode.severity import SEVERITY_REF_FLOOR_MV, reference_amplitude, severity_map
-from thesis_pipeline.evaluation.realism import (
+from cagunet.config import load_config
+from cagunet.corruption_electrode.severity import SEVERITY_REF_FLOOR_MV, reference_amplitude, severity_map
+from cagunet.evaluation.realism import (
     FEATURE_NAMES,
     beat_residual,
     discriminator_auc,
@@ -29,12 +29,12 @@ from thesis_pipeline.evaluation.realism import (
     residual_features,
     severity_match,
 )
-from thesis_pipeline.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, build_reconstruction_head
-from thesis_pipeline.pipeline.runtime_settings import RuntimeSettings
-from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs
-from thesis_pipeline.training.checkpointing import save_checkpoint
-from thesis_pipeline.training.model_loading import build_trainer_from_checkpoint
-from thesis_pipeline.training.trainer import Stage2ToStage7Trainer
+from cagunet.pipeline.runtime_graph import FailureAwarePhysioPipelineTorch, build_reconstruction_head
+from cagunet.pipeline.runtime_settings import RuntimeSettings
+from cagunet.pipeline.tensor_contracts import Stage4Outputs
+from cagunet.training.checkpointing import save_checkpoint
+from cagunet.training.model_loading import build_trainer_from_checkpoint
+from cagunet.training.trainer import Stage2ToStage7Trainer
 
 _CFG, _PATHS = load_config()
 _HAS_NOISE = (_PATHS.noise_pools_dir / "nstdb" / "fs500").exists()

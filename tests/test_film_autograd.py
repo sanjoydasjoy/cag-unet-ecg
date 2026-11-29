@@ -11,9 +11,9 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.encoder.adaptive_conditioning import FailureAwareEncoderTorch
-from thesis_pipeline.pipeline.tensor_contracts import Stage5Inputs
-from thesis_pipeline.uncertainty.estimator import CorruptionUncertaintyEstimator
+from cagunet.encoder.adaptive_conditioning import FailureAwareEncoderTorch
+from cagunet.pipeline.tensor_contracts import Stage5Inputs
+from cagunet.uncertainty.estimator import CorruptionUncertaintyEstimator
 
 
 class TestFiLMAutograd(unittest.TestCase):

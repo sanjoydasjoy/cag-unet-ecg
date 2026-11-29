@@ -1,7 +1,7 @@
 """Merge the values read from the measurement-block crops into private/transcription_GE.csv and check them.
 
 Reading: values were read from crops of the printed measurement block (scripts/measurement_crops.py) by a vision-language
-model , not by a person; checked = 'read' marks them. A value whose digits were not clearly legible was
+model, not by a person; checked = 'read' marks them. A value whose digits were not clearly legible was
 left empty, never guessed.
 
 Checks written next to the values:

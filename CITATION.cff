@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "CAG-UNet: electrode-level ECG artifact simulation and corruption-aware 12-lead reconstruction"
+type: software
+version: "1.0.0"
+license: MIT
+authors:
+  - family-names: Joy
+    given-names: Sanjoy Das
+    orcid: "https://orcid.org/0009-0000-3319-4540"
+  - family-names: Asif
+    given-names: Arfatul Islam
+  - family-names: Khan
+    given-names: Unayes Ahmed
+  - family-names: Noman
+    given-names: Abdullah Al
+  - family-names: Rahman
+    given-names: Mohammad Shahidur
+keywords:
+  - electrocardiogram
+  - denoising
+  - electrode motion artifact
+  - uncertainty estimation
+  - ECG digitization
+references:
+  - type: dataset
+    title: "Bangladeshi Paper ECG Photographs (digitized)"
+    version: "1.0"
+    year: 2026
+    doi: 10.5281/zenodo.24099924
+    authors:
+      - family-names: Joy
+        given-names: Sanjoy Das
+        orcid: "https://orcid.org/0009-0000-3319-4540"
+      - family-names: Asif
+        given-names: Arfatul Islam
+      - family-names: Khan
+        given-names: Unayes Ahmed
+      - family-names: Noman
+        given-names: Abdullah Al
+      - family-names: Rahman
+        given-names: M. Shahidur

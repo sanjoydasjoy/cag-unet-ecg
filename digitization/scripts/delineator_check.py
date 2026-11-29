@@ -2,7 +2,7 @@
 
 Clean PTB-XL records (no noise annotation), one lead at a time, against GE 12SL global values from PTB-XL+. This separates the
 delineator's own error from the digitizer's. Methods compared:
-  nk_dwt_raw    the thesis's lead_ii_intervals_ms (neurokit2 DWT on the raw lead)
+  nk_dwt_raw    cagunet's lead_ii_intervals_ms (neurokit2 DWT on the raw lead)
   nk_dwt_clean  neurokit2 DWT on the neurokit-cleaned lead
   median_beat   median beat of the 10 s lead, onsets / offsets where the slope envelope crosses a fraction of its QRS peak
                 (the device algorithms also measure on a median beat)
@@ -13,6 +13,7 @@ delineator's own error from the digitizer's. Methods compared:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -22,8 +23,8 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent / "src"))
-PTBXL = ROOT.parents[1] / "ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.3"
-SL12 = ROOT.parents[1] / "kaggle_results" / "kaggle_eval_test" / "ptb-xl-plus" / "features" / "12sl_features.csv"
+PTBXL = Path(os.environ.get("PTBXL_ROOT", ROOT.parent / "data" / "ptbxl"))
+SL12 = Path(os.environ.get("PTBXL_PLUS_ROOT", ROOT.parent / "data" / "ptbxl_plus")) / "features" / "12sl_features.csv"
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 FS = 500
 T_END = "tangent"

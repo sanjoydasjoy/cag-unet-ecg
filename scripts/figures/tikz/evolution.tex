@@ -1,0 +1,73 @@
+\documentclass[tikz,border=3pt]{standalone}
+\input{style.tex}
+\tikzset{
+  blk/.style={rounded corners=3pt, draw=#1!75!black, fill=#1!22, line width=0.7pt, align=center, inner sep=3pt, minimum height=0.85cm},
+  glow/.style={draw=#1, line width=2.2pt, rounded corners=3pt, opacity=0.5},
+}
+\newcommand{\ug}[4]{%
+  \tensor{#1a}{#2}{#3+0.65}{0.13}{1.3}{0.24}{cBlue}
+  \tensor{#1b}{#2+0.38}{#3+0.36}{0.19}{0.72}{0.24}{cBlue}
+  \tensor{#1c}{#2+0.83}{#3+0.15}{0.28}{0.3}{0.24}{#4}
+  \tensor{#1d}{#2+1.36}{#3+0.36}{0.19}{0.72}{0.24}{cSky}
+  \tensor{#1e}{#2+1.8}{#3+0.65}{0.13}{1.3}{0.24}{cSky}
+  \draw[skip, line width=0.55pt] (#1a-n) .. controls +(0,0.32) and +(0,0.32) .. (#1e-n);
+}
+\newcommand{\pframe}[4]{%
+  \fill[rounded corners=7pt, fill=cMute!7, draw=cMute!35] (#1,#2) rectangle (#1+8.3,#2+4.55);
+  \node[anchor=north west, font=\fT] at (#1+0.12,#2+4.54) {#3};
+  \node[anchor=north west] at (#1+0.12,#2+4.16) {#4};
+}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\foreach \px/\py/\id/\nm/\sub in {0/4.75/a/{Base U-Net}/{reconstruction only}, 8.5/4.75/b/{Multi-task U-Net}/{+ corruption head (not connected)},
+    0/0/c/{Concat-conditioned U-Net}/{+ estimate concatenated to the input}, 8.5/0/d/{CAG-UNet}/{+ gated input conditioning and FiLM}} {
+  \pframe{\px}{\py}{\nm}{\sub}
+  \begin{scope}[shift={(\px,\py)}]
+    \node[inner sep=0] (in\id) at (0.55,2.65) {\includegraphics[width=0.85cm]{ecg_noisy.png}};
+    \ug{\id}{2.55}{2.65}{cBlue}
+    \node[blk=cGreen] (hd\id) at (5.9,2.65) {corrected /\\completed};
+    \node[inner sep=0] (out\id) at (7.68,2.65) {\includegraphics[width=0.95cm]{ecg_output.png}};
+    \draw[flow] (\id e-e) -- (hd\id.west);
+    \draw[flow] (hd\id.east) -- (out\id.west);
+    \node[blk=cOrange, minimum width=2.4cm] (est\id) at (2.7,0.65) {dilated CNN\\MC dropout $\times5$};
+    \draw[thinflow] (in\id.south) |- (est\id.west);
+  \end{scope}
+}
+\begin{scope}[shift={(8.5,0)}]\tensor{dcx}{3.38}{2.8}{0.28}{0.3}{0.24}{cPurple}\end{scope}
+\draw[flow] (ina.east) -- (aa-w);
+\node[rounded corners=3pt, draw=cMute!70, dash pattern=on 2pt off 1.5pt, text=cMute!80!black, inner sep=3pt,
+      minimum height=0.85cm] at (5.75,5.4) {no corruption head};
+\draw[flow] (inb.east) -- (ba-w);
+\begin{scope}[shift={(8.5,4.75)}]
+  \node[inner sep=0] (mapb) at (4.95,0.65) {\includegraphics[width=1.35cm,height=0.75cm]{cmap_plain.png}};
+  \draw[thinflow] (estb.east) -- (mapb.west);
+  \draw[glow=cOrange] ($(mapb.south west)+(-0.07,-0.07)$) rectangle ($(mapb.north east)+(0.07,0.07)$);
+  \node[font=\fT, text=cVerm] at (6.15,0.65) {$\times$};
+  \node[anchor=west] at (6.4,0.65) {not used};
+\end{scope}
+% Concat-conditioned
+\node[inner sep=0] (mapc) at (4.95,0.65) {\includegraphics[width=1.35cm,height=0.75cm]{cmap_plain.png}};
+\draw[thinflow] (estc.east) -- (mapc.west);
+\node[rounded corners=2pt, draw=cPurple!80!black, fill=cPurple!25, inner sep=2pt, minimum height=0.55cm] (opc) at (1.7,2.65) {concat};
+\draw[flow] (inc.east) -- (opc.west); \draw[flow] (opc.east) -- (ca-w);
+\draw[condflow] (mapc.north) |- (1.7,1.5) -- (opc.south);
+\draw[condflow] (mapc.east) -| node[pos=0.75, right, text=cPurple!70!black] {prior} (hdc.south);
+\draw[glow=cPurple] ($(opc.south west)+(-0.07,-0.07)$) rectangle ($(opc.north east)+(0.07,0.07)$);
+% CAG-UNet
+\begin{scope}[shift={(8.5,0)}]
+  \node[inner sep=0] (mapd) at (4.95,0.65) {\includegraphics[width=1.35cm,height=0.75cm]{cmap_plain.png}};
+  \draw[thinflow] (estd.east) -- (mapd.west);
+  \node[circle, draw=cPurple!80!black, fill=cPurple!25, minimum size=6mm, inner sep=0] (opd) at (1.7,2.65) {$\sigma$};
+  \draw[flow] (ind.east) -- (opd.west); \draw[flow] (opd.east) -- (da-w);
+  \node[rounded corners=2pt, draw=cPurple!80!black, fill=cPurple!25, inner sep=2pt] (fd) at (3.52,1.95) {\bfseries FiLM};
+  \draw[condflow] (mapd.north) |- (1.7,1.3) -- (opd.south);
+  \draw[condflow] (fd.south |- 0,1.3) -- (fd.south);
+  \draw[condflow] (fd.north) -- (dcx-s);
+  \draw[condflow] (mapd.east) -| node[pos=0.75, right, text=cPurple!70!black] {prior} (hdd.south);
+  \draw[glow=cPurple] ($(opd.south west)+(-0.1,-0.1)$) rectangle ($(opd.north east)+(0.1,0.1)$);
+  \draw[glow=cPurple] ($(fd.south west)+(-0.07,-0.07)$) rectangle ($(fd.north east)+(0.07,0.07)$);
+\end{scope}
+\node[anchor=west] at (0,-0.35) {highlighted: what each model adds\qquad
+  \textcolor{cOrange!80!black}{\rule{7pt}{7pt}} corruption estimate\quad \textcolor{cPurple}{\rule{7pt}{7pt}} conditioning on the estimate};
+\end{tikzpicture}
+\end{document}

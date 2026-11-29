@@ -88,11 +88,11 @@ def intervals_from_strip(x: np.ndarray, method: str = "median_beat") -> dict:
     """Heart rate and PR, QRS, QT, QTc (Bazett) of one 10 s lead.
 
     median_beat (primary): median beat, slope-envelope QRS limits, slope-threshold T end (scripts/delineator_check.py). Chosen on
-    clean PTB-XL validation records against GE 12SL, because the thesis's neurokit DWT delineator ('nk_dwt', kept as a
+    clean PTB-XL validation records against GE 12SL, because the neurokit2 DWT delineator ('nk_dwt', kept as a
     sensitivity row) lengthens QRS and shortens PR on smooth traces, and digitized traces are smooth."""
     from check_printed import heart_rate
     from delineator_check import median_beat_slope
-    from thesis_pipeline.evaluation.real_noise_metrics import LEAD_II, lead_ii_intervals_ms
+    from cagunet.evaluation.real_noise_metrics import LEAD_II, lead_ii_intervals_ms
 
     out = {m: np.nan for m in MEASURES}
     good = np.isfinite(x)
@@ -204,7 +204,7 @@ def main() -> None:
 
     # 3. agreement with the device
     lines += [f"## 3. Agreement with the device's printed measurements, GE sheets{tag}", "",
-              "Digitized: 10 s rhythm strip of usable sheets, one printout counted once. Delineator: median_beat (primary, chosen on PTB-XL against 12SL); nk_dwt = the thesis's neurokit DWT delineator, sensitivity only. Bias = digitized minus device (device values are global, from all 12 leads).", "",
+              "Digitized: 10 s rhythm strip of usable sheets, one printout counted once. Delineator: median_beat (primary, chosen on PTB-XL against 12SL); nk_dwt = the neurokit2 DWT delineator, sensitivity only. Bias = digitized minus device (device values are global, from all 12 leads).", "",
               "| digitizer | delineator | measure | n | bias [95 % CI] | 95 % limits of agreement | mean absolute difference | ICC(A,1) [95 % CI] |", "|---|---|---|---|---|---|---|---|"]
     ge = meta[meta["layout"] == "3x4+1"]
     measured = []

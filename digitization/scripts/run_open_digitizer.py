@@ -1,10 +1,10 @@
 """Run Open-ECG-Digitizer (Stenhede et al., npj Digit Med 2026; third_party/, CC BY-SA 4.0) on flattened sheets, locally, CPU only.
 
 Keeps only the signals, never the tool's plots, because those would copy the patient header into new files. A watchdog stops the process when free
-memory runs low, so that it cannot freeze this 7.7 GB computer. Finished sheets are skipped, so it can be stopped and started again. Run from the tool's
+memory runs low, so that it cannot freeze a machine with little memory. Finished sheets are skipped, so it can be stopped and started again. Run from the tool's
 folder with its environment:
   cd third_party/Open-ECG-Digitizer
-  ../oed_env/Scripts/python ../../scripts/run_open_digitizer.py --dir "../../../../ECG CROPPED" --out ../../data/signals_oed [--files IMG_4900 IMG_5024]
+  ../oed_env/Scripts/python ../../scripts/run_open_digitizer.py --dir ../../private/sheets --out ../../data/signals_oed [--files IMG_4900 IMG_5024]
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def watchdog(limit_mb: int) -> None:
 class TiledSegmentation(torch.nn.Module):
     """Runs the segmentation network on overlapping tiles and blends them, in place of one pass over the whole sheet.
 
-    The network was trained on 1024 px crops and needs far more memory than this computer has for a whole 3000 px sheet. Resolution is unchanged.
+    The network was trained on 1024 px crops and needs far more memory than a desktop machine has for a whole 3000 px sheet. Resolution is unchanged.
     This is a deviation from the published way of running the tool and has to be reported with the results."""
 
     def __init__(self, net: torch.nn.Module, tile: int, overlap: int) -> None:

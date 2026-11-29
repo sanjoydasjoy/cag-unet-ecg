@@ -1,0 +1,47 @@
+\usepackage[T1]{fontenc}
+\usepackage[scaled=1.0]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds,shapes.misc}
+\graphicspath{{assets/}}
+% Okabe-Ito palette (colour-blind safe)
+\definecolor{cBlue}{HTML}{0072B2}
+\definecolor{cOrange}{HTML}{E69F00}
+\definecolor{cVerm}{HTML}{D55E00}
+\definecolor{cGreen}{HTML}{009E73}
+\definecolor{cPurple}{HTML}{CC79A7}
+\definecolor{cSky}{HTML}{56B4E9}
+\definecolor{cInk}{HTML}{14181D}
+\definecolor{cMute}{HTML}{7C8590}
+% two sizes only: body (labels) and title; both stay above 7 pt at 190 mm print width
+\newcommand{\fS}{\sffamily\fontsize{7.8}{9.2}\selectfont}
+\newcommand{\fT}{\sffamily\bfseries\fontsize{8.8}{10.4}\selectfont}
+\tikzset{
+  >={Stealth[length=2.2mm,width=1.6mm]},
+  every node/.style={font=\fS, text=cInk},
+  flow/.style={->, line width=0.9pt, draw=cInk!80},
+  thinflow/.style={->, line width=0.65pt, draw=cInk!70},
+  condflow/.style={->, line width=1.0pt, draw=cPurple},
+  skip/.style={->, line width=0.8pt, draw=cMute, dash pattern=on 2pt off 1.5pt},
+  stage/.style={rounded corners=4pt, draw=#1!75!black, fill=#1!10, line width=0.8pt, align=center, inner sep=4pt},
+  stage/.default=cMute,
+  op/.style={circle, draw=cInk!80, fill=white, inner sep=0pt, minimum size=5mm},
+  pill/.style={rounded rectangle, draw=#1!70!black, fill=#1!15, inner xsep=5pt, inner ysep=2.5pt},
+  pill/.default=cMute,
+}
+% 3-D tensor block: \tensor{name}{x}{y-top}{width}{height}{depth}{colour}
+\newcommand{\tensor}[7]{%
+  \fill[#7!55!black!85] (#2+#4,#3-#5) -- ++(#6*0.55,#6*0.38) -- ++(0,#5) -- ++(-#6*0.55,-#6*0.38) -- cycle;
+  \fill[#7!45] (#2,#3) -- ++(#6*0.55,#6*0.38) -- ++(#4,0) -- ++(-#6*0.55,-#6*0.38) -- cycle;
+  \fill[#7!75] (#2,#3-#5) rectangle ++(#4,#5);
+  \draw[#7!40!black, line width=0.45pt, line join=round] (#2,#3-#5) rectangle ++(#4,#5)
+     (#2,#3) -- ++(#6*0.55,#6*0.38) -- ++(#4,0) -- ++(0,-#5) -- ++(-#6*0.55,-#6*0.38)
+     (#2+#4,#3) -- ++(#6*0.55,#6*0.38);
+  \coordinate (#1-w) at (#2,#3-#5/2);
+  \coordinate (#1-e) at (#2+#4,#3-#5/2);
+  \coordinate (#1-n) at (#2+#4/2+#6*0.27,#3+#6*0.38);
+  \coordinate (#1-s) at (#2+#4/2,#3-#5);
+  \coordinate (#1-c) at (#2+#4/2,#3-#5/2);
+}

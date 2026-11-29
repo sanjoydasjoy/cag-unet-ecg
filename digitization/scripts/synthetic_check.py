@@ -3,7 +3,7 @@
 The rendered sheets are cleaner than phone photos (flat, even light, no shadows or fading), so this is an upper bound on real accuracy: it shows what
 the method loses by itself, above all where traces cross on 12x1 sheets. Real sheets are judged separately (rhythm strip, Einthoven, printed values).
 
-  python scripts/synthetic_check.py --ptbxl "../../ptb-xl-.../" --n 20 --out data/synthetic_check.csv
+  python scripts/synthetic_check.py --ptbxl ../data/ptbxl --n 20 --out data/synthetic_check.csv
 """
 
 from __future__ import annotations

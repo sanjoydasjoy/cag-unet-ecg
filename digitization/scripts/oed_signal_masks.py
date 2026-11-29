@@ -6,7 +6,7 @@ the rest (src/ecgdig/trace.py, mask_override). Maps are written as 8-bit PNG in 
 into private/ because they are derived from the original photos. Run from the tool's folder with its environment:
 
   cd third_party/Open-ECG-Digitizer
-  ../oed_env/Scripts/python ../../scripts/oed_signal_masks.py --dir "../../../../ECG CROPPED" --out ../../private/oed_masks --files IMG_5078
+  ../oed_env/Scripts/python ../../scripts/oed_signal_masks.py --dir ../../private/sheets --out ../../private/oed_masks --files IMG_5078
 """
 
 from __future__ import annotations

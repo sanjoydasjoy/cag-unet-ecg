@@ -12,7 +12,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from thesis_pipeline.training.convergence import EarlyStopper, WarmupThenPlateau, out_of_time  # noqa: E402
+from cagunet.training.convergence import EarlyStopper, WarmupThenPlateau, out_of_time  # noqa: E402
 
 
 def _opt(lr: float = 1e-3) -> torch.optim.Optimizer:

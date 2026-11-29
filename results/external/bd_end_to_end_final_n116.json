@@ -1,0 +1,63 @@
+{
+  "scored_classes": [
+    "HYP",
+    "NORM",
+    "STTC"
+  ],
+  "strata": {
+    "all": {
+      "n": 116,
+      "input": {
+        "macro_auroc": 0.7691,
+        "per_class": {
+          "HYP": 0.7486,
+          "NORM": 0.6858,
+          "STTC": 0.8729
+        }
+      },
+      "R3": {
+        "macro_auroc": 0.7686,
+        "per_class": {
+          "HYP": 0.7533,
+          "NORM": 0.6952,
+          "STTC": 0.8573
+        },
+        "minus_input": -0.0005,
+        "ci": [
+          -0.0311,
+          0.0258
+        ]
+      },
+      "R0": {
+        "macro_auroc": 0.7631,
+        "per_class": {
+          "HYP": 0.742,
+          "NORM": 0.6919,
+          "STTC": 0.8554
+        },
+        "minus_input": -0.006,
+        "ci": [
+          -0.0326,
+          0.017
+        ]
+      },
+      "U-Net": {
+        "macro_auroc": 0.7691,
+        "per_class": {
+          "HYP": 0.7448,
+          "NORM": 0.7021,
+          "STTC": 0.8604
+        },
+        "minus_input": -0.0,
+        "ci": [
+          -0.0325,
+          0.0332
+        ]
+      }
+    },
+    "usable": {
+      "n": 31,
+      "note": "too few positives or negatives"
+    }
+  }
+}

@@ -11,8 +11,8 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.pipeline.runtime_graph import ArtifactAwareReconstructionHead
-from thesis_pipeline.pipeline.tensor_contracts import Stage4Outputs
+from cagunet.pipeline.runtime_graph import ArtifactAwareReconstructionHead
+from cagunet.pipeline.tensor_contracts import Stage4Outputs
 
 
 class TestDeviceConsistency(unittest.TestCase):

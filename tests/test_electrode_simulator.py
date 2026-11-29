@@ -13,21 +13,21 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from thesis_pipeline.config import load_config
-from thesis_pipeline.corruption_electrode import (
+from cagunet.config import load_config
+from cagunet.corruption_electrode import (
     DipoleCorruptionEngine,
     ElectrodeCorruptionEngine,
     electrodes_to_leads,
     leads_to_electrodes,
 )
-from thesis_pipeline.corruption_electrode.artifacts import (
+from cagunet.corruption_electrode.artifacts import (
     common_mode_powerline,
     powerline_component,
     sample_lead_off,
     sample_reversal,
 )
-from thesis_pipeline.corruption_electrode.contact_state import ContactState, markov_envelope, sample_contact_state
-from thesis_pipeline.corruption_electrode.lead_matrix import (
+from cagunet.corruption_electrode.contact_state import ContactState, markov_envelope, sample_contact_state
+from cagunet.corruption_electrode.lead_matrix import (
     DIPOLE_TO_LEADS,
     ELECTRODES,
     LEAD_FROM_ELECTRODES,
@@ -37,9 +37,9 @@ from thesis_pipeline.corruption_electrode.lead_matrix import (
     independent_lead_indices,
     lead_matrix,
 )
-from thesis_pipeline.corruption_electrode.severity import draw_snr_db, total_snr_db
-from thesis_pipeline.evaluation.lead_consistency import lead_consistency_residuals
-from thesis_pipeline.pipeline.stage2_ops import STAGE2_MODES, apply_stage2
+from cagunet.corruption_electrode.severity import draw_snr_db, total_snr_db
+from cagunet.evaluation.lead_consistency import lead_consistency_residuals
+from cagunet.pipeline.stage2_ops import STAGE2_MODES, apply_stage2
 
 _CFG, _PATHS = load_config()
 _HAS_NOISE = (_PATHS.noise_pools_dir / "nstdb" / "fs500").exists()
@@ -91,7 +91,7 @@ class TestLeadMatrix(unittest.TestCase):
     def test_roundtrip_on_real_ptbxl_within_quantization(self) -> None:
         import pandas as pd
 
-        from thesis_pipeline.data.ptbxl import read_clean_ecg_time_lead
+        from cagunet.data.ptbxl import read_clean_ecg_time_lead
 
         frame = pd.read_csv(_PATHS.splits_dir / "clean_val.csv")
         for rel in frame["filename_hr"].iloc[:8]:
@@ -417,7 +417,7 @@ class TestWideSeverityAndMix(unittest.TestCase):
         self.assertTrue(10.0 < q[50] < 14.0)  # median of the 70/30 real-like + stress mixture
 
     def test_additive_arm_can_hit_a_total_snr_target(self) -> None:
-        from thesis_pipeline.corruption.engine import CorruptionEngine, default_config
+        from cagunet.corruption.engine import CorruptionEngine, default_config
 
         x = _synthetic_ecg()
         cfg = default_config()
@@ -428,7 +428,7 @@ class TestWideSeverityAndMix(unittest.TestCase):
             self.assertAlmostEqual(total_snr_db(x, out), 10.0, delta=0.02)
 
     def test_all_arms_share_one_severity_distribution(self) -> None:
-        from thesis_pipeline.corruption.engine import CorruptionEngine
+        from cagunet.corruption.engine import CorruptionEngine
 
         x = _synthetic_ecg()
         base = dict(_CFG["corruption"]["baseline"])
