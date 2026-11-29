@@ -43,4 +43,4 @@ python scripts/data/prepare_nstdb_noise_pools.py --nstdb-root data/nstdb_raw
 ## External paper-ECG cohort
 
 Not included. It is available on request under restricted access:
-<https://doi.org/10.5281/zenodo.24099924>.
+<https://doi.org/10.5281/zenodo.24643058>.

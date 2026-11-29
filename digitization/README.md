@@ -2,7 +2,7 @@
 
 Turns smartphone photographs of printed 12-lead ECG reports into signals and compares them with what the recording device
 printed. The cohort of the paper (397 sheets, GE MAC and EDAN SE-12) is not part of this repository; it is available on
-request under restricted access at <https://doi.org/10.5281/zenodo.24099924>.
+request under restricted access at <https://doi.org/10.5281/zenodo.24643058>.
 
 Patient photographs and everything derived from them belong in `private/` and `data/`, which git ignores. Install with
 `pip install -e ".[digitization]"` from the repository root and run the commands below from this folder.

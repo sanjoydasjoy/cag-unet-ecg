@@ -140,7 +140,7 @@ validation error, and an interrupted run continues with `--resume outputs/runs/<
 ## External cohort of paper ECGs
 
 The photographs, digitized signals and device measurements are available on request under restricted access at
-[doi:10.5281/zenodo.24099924](https://doi.org/10.5281/zenodo.24099924). The digitization pipeline is described in
+[doi:10.5281/zenodo.24643058](https://doi.org/10.5281/zenodo.24643058). The digitization pipeline is described in
 [digitization/README.md](digitization/README.md). The repository contains no patient data; only aggregate results are
 included in `results/external/`.
 

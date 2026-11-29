@@ -17,7 +17,7 @@ Both are distributed through PhysioNet (Goldberger et al., *Circulation* 101, e2
 |---|---|---|
 | PTB-XL+ (Strodthoff et al., *Sci. Data* 10, 279, 2023) | reference ECG intervals | see its PhysioNet page |
 | [Open-ECG-Digitizer](https://github.com/Ahus-AIM/Open-ECG-Digitizer) (Stenhede et al., *npj Digit. Med.*, 2026) | digitization of the paper ECGs; cloned by the user into `digitization/third_party/` | CC BY-SA 4.0 |
-| Bangladeshi paper-ECG cohort | external validation | restricted access, <https://doi.org/10.5281/zenodo.24099924> |
+| Bangladeshi paper-ECG cohort | external validation | restricted access, <https://doi.org/10.5281/zenodo.24643058> |
 
 ## Reimplemented methods
 

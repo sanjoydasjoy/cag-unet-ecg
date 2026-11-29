@@ -1,6 +1,6 @@
 """External-cohort figures: cohort flow, digitization and external validation of the photographed paper ECGs.
 
-Needs the dataset (restricted access, https://doi.org/10.5281/zenodo.24099924) and the intermediate files of the digitization
+Needs the dataset (restricted access, https://doi.org/10.5281/zenodo.24643058) and the intermediate files of the digitization
 pipeline under digitization/; see digitization/README.md. Every count is computed from the metadata and result files. The
 photograph is the released, masked image; the cropped source is read only to recover the trace geometry.
 

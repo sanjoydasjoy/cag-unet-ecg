@@ -26,9 +26,9 @@ keywords:
 references:
   - type: dataset
     title: "Bangladeshi Paper ECG Photographs (digitized)"
-    version: "1.0"
+    version: "2.0"
     year: 2026
-    doi: 10.5281/zenodo.24099924
+    doi: 10.5281/zenodo.24643058
     authors:
       - family-names: Joy
         given-names: Sanjoy Das
