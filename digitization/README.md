@@ -35,5 +35,6 @@ Patient photographs and everything derived from them belong in `private/` and `d
 Checks of the method itself use PTB-XL only: `synthetic_check.py` (render, digitize and compare) and `delineator_check.py`
 (interval delineator against GE 12SL).
 
-In the paper, the printed values and statements were read from the crops by an AI model and were not independently re-read by
-a person, apart from the Bazett consistency check in `merge_transcription.py`.
+In the paper, the printed values and statements were first read from the crops by an AI model and were then checked against
+the image of every sheet by the first author. The Bazett consistency check in `merge_transcription.py` is an additional
+automatic check.
