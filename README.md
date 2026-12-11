@@ -1,7 +1,7 @@
 # CAG-UNet: electrode-level artifact simulation and corruption-aware 12-lead ECG reconstruction
 
 
-#
+# Hugging Face
 
 Code for the paper *Electrode-level artifact simulation and corruption-aware gated reconstruction of the 12-lead ECG, with
 real-noise and paper-ECG external validation* by Sanjoy Das Joy, Arfatul Islam Asif, Unayes Ahmed Khan, Abdullah Al Noman and
