@@ -39,6 +39,34 @@ WIDE_MIXTURE = {
 
 
 
+def write_wide_table(overwrite: bool) -> None:
+    """Severity table used by all arms.
+
+    Real annotated-noisy PTB-XL records are mild: their estimated total SNR spans ~2 dB (noisiest 5 %) to
+    above ~15 dB (median), so 70 % of draws are real-like (5-30 dB). 30 % keep the harsh regime of the original
+    additive arm (-5 to 5 dB) as a stress condition. Deterministic: 400k seeded draws -> 101 quantiles.
+    """
+    out_path = Path(__file__).resolve().parents[2] / "data" / "calibration" / "severity_wide_train.json"
+    if out_path.exists() and not overwrite:
+        raise SystemExit(f"{out_path} exists and is frozen. Use --overwrite to rebuild it (changes the published severity table).")
+    rng = np.random.default_rng(0)
+    n = 400_000
+    pick = rng.random(n) < WIDE_MIXTURE["real_like"]["weight"]
+    lo, hi = WIDE_MIXTURE["real_like"]["snr_db_uniform"]
+    slo, shi = WIDE_MIXTURE["stress"]["snr_db_uniform"]
+    snr = np.where(pick, rng.uniform(lo, hi, n), rng.uniform(slo, shi, n))
+    quantiles = np.quantile(snr, np.linspace(0.0, 1.0, N_QUANTILES))
+    payload = {
+        "description": "Wide severity distribution (total additive-artifact SNR, dB) shared by all noise arms",
+        "mixture": WIDE_MIXTURE,
+        "n_samples": n,
+        "seed": 0,
+        "snr_db_quantiles": [float(v) for v in quantiles],
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"written {out_path}; quantiles 0/25/50/75/100:", [round(float(quantiles[i]), 2) for i in (0, 25, 50, 75, 100)])
+
 
 
 
