@@ -36,18 +36,8 @@ def emg_component(sampler, contact: ContactState, n: int) -> np.ndarray:
     return _windows(sampler, "ma", n) * contact.muscle_env
 
 
-def baseline_component(
-    rng: np.random.Generator, sampler, contact: ContactState, n: int, fs: float, cfg: dict[str, Any]
-) -> np.ndarray:
-    """NSTDB baseline wander per electrode + a respiration term shared more strongly by chest electrodes."""
-    wander = _windows(sampler, "bw", n)
-    t = np.arange(n) / fs
-    f_resp = rng.uniform(float(cfg.get("resp_hz_min", 0.15)), float(cfg.get("resp_hz_max", 0.4)))
-    resp = np.empty((n, N_SIGNAL))
-    for j in range(N_SIGNAL):
-        gain = 0.7 if j in _CHEST_COLUMNS else 0.3
-        resp[:, j] = gain * np.sin(2 * np.pi * f_resp * t + rng.uniform(0, 2 * np.pi))
-    return (wander + resp) * (contact.impedance[None, :] ** 0.5)
+
+
 
 
 def common_mode_powerline(rng: np.random.Generator, n: int, fs: float, cfg: dict[str, Any]) -> np.ndarray:
