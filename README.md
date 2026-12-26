@@ -1,6 +1,20 @@
 # CAG-UNet: electrode-level artifact simulation and corruption-aware 12-lead ECG reconstruction
 
 
+<div align="center">
+
+[![python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![pytorch](https://img.shields.io/badge/PyTorch-2.11-ee4c2c?logo=pytorch&logoColor=white)](https://pytorch.org/get-started/locally/)
+[![gpu](https://img.shields.io/badge/GPU-Tesla%20T4-76B900?logo=nvidia&logoColor=white)](https://www.nvidia.com/en-us/data-center/tesla-t4/)
+[![data](https://img.shields.io/badge/Data-PTB--XL-purple)](https://physionet.org/content/ptb-xl/)
+[![noise](https://img.shields.io/badge/Noise-MIT--BIH%20NSTDB-purple)](https://physionet.org/content/nstdb/)
+[![dataset](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24643058-blue)](https://doi.org/10.5281/zenodo.24643058) <br>
+[![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/sanjoydasjoy/cag-unet-ecg/blob/main/LICENSE)
+[![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/sanjoydasjoy/cag-unet-ecg/pulls)
+[![contributors](https://img.shields.io/github/contributors/sanjoydasjoy/cag-unet-ecg.svg)](https://github.com/sanjoydasjoy/cag-unet-ecg/graphs/contributors)
+
+</div>
+
 
 
 # Hugging Face
