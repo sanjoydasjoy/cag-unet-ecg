@@ -69,6 +69,12 @@ class _ResidualFiLM(nn.Module):
         return feats_bct * (1.0 + delta_gamma) + beta
 
 
+
+
+
+
+
+
 class FailureAwareEncoderTorch(nn.Module):
     """Stage 5 torch-native encoder (see module docstring)."""
 
@@ -191,25 +197,15 @@ class FailureAwareEncoderTorch(nn.Module):
             h = dec(torch.cat([h, skips.pop()], dim=1))
         return self.norm(self.u_proj(h).transpose(1, 2)[:, :t0, :])
 
-    # -- conditioning map ------------------------------------------------------------------------
-    def _conditioning(self, stage5_inputs: Stage5Inputs, batch: bool) -> torch.Tensor:
-        u = stage5_inputs.uncertainty_outputs.uncertainty_maps
-        if not isinstance(u, torch.Tensor):
-            raise TypeError("FailureAwareEncoderTorch requires torch tensor contracts.")
-        parts = [u]
-        if self.reliability_conditioning:
-            r = stage5_inputs.uncertainty_outputs.reliability_lead
-            if not isinstance(r, torch.Tensor):
-                raise ValueError("reliability_conditioning=True requires Stage 4 reliability_lead (enable the reliability head).")
-            parts.append(r)
-        cond = torch.cat(parts, dim=-1)
-        return cond.unsqueeze(0) if (batch and cond.ndim == 2) else cond
 
-    def _apply_film(self, feats_btd: torch.Tensor, cond: torch.Tensor | None) -> torch.Tensor:
-        if self.model_variant != "m2" or not self.film_enabled or cond is None:
-            return feats_btd
-        return self.m2_film(feats_btd.transpose(1, 2), cond).transpose(1, 2)
+  
 
+
+
+
+
+
+  
     # -- forward -------------------------------------------------------------------------------
     def encode(self, stage5_inputs: Stage5Inputs) -> tuple[Stage5Inputs, torch.Tensor]:
         x = stage5_inputs.ecg_tensor
